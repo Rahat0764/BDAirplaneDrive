@@ -68,6 +68,10 @@ export class UIManager {
   private hudLayerEl!: HTMLElement;
   private metricsInlineEl!: HTMLElement;
   private fpsChipEl!: HTMLElement;
+  private fpsValEl!: HTMLElement;
+  private fpsDotEl!: HTMLElement;
+  private hudTxtEl!: HTMLElement;
+  private hudGearTxtEl!: HTMLElement;
   private horizonReticleEl!: HTMLElement;
   private horizonLineEl!: HTMLElement;
   private actionsInlineEl!: HTMLElement;
@@ -421,6 +425,10 @@ export class UIManager {
     this.hudLayerEl = document.getElementById('hud-layer')!;
     this.metricsInlineEl = document.getElementById('hud-metrics-inline')!;
     this.fpsChipEl = document.getElementById('hud-fps-chip')!;
+    this.fpsValEl = document.getElementById('hud-fps-val')!;
+    this.fpsDotEl = document.getElementById('hud-fps-dot')!;
+    this.hudTxtEl = document.getElementById('hud-txt-line')!;
+    this.hudGearTxtEl = document.getElementById('hud-gear-txt')!;
     this.horizonReticleEl = document.getElementById('horizon-reticle')!;
     this.horizonLineEl = document.getElementById('horizon-line')!;
     this.actionsInlineEl = document.getElementById('hud-actions-inline')!;
@@ -1059,6 +1067,13 @@ export class UIManager {
   }
 
   private lastHintMode = '';
+  private lastVeilOpacity = '';
+  private lastFpsText = '';
+  private lastFpsClass = '';
+  private lastHudText = '';
+  private lastGearText = '';
+  private lastThrPct = -1;
+
   public update(telemetry: FlightTelemetry, gpStatus: GameplayStatus, activeControlSource: string): void {
     // v3 control hints: badge shows gamepad glyph when a pad is active, else keyboard cap
     const useGp = this.input.isGamepadConnected() || activeControlSource === 'gamepad';
@@ -1071,8 +1086,11 @@ export class UIManager {
         el.textContent = useGp ? (this.input.getActionGamepadLabel(a) || kb[a] || '') : (kb[a] || '');
       });
     }
-    const veilOpacity = Math.min(0.76, telemetry.cloudDensity * 0.8);
-    this.cloudVeilEl.style.opacity = veilOpacity.toFixed(3);
+    const veilOpacity = Math.min(0.76, telemetry.cloudDensity * 0.8).toFixed(3);
+    if (veilOpacity !== this.lastVeilOpacity) {
+      this.lastVeilOpacity = veilOpacity;
+      this.cloudVeilEl.style.opacity = veilOpacity;
+    }
 
     if (gpStatus.bannerTitle && !this.inMenu) {
       this.bannerEl.classList.remove('hidden');
@@ -1121,11 +1139,15 @@ export class UIManager {
 
     // Update live compact FPS badge
     const fps = Math.round(this.hooks.getCurrentFps());
-    const fpsValEl = document.getElementById('hud-fps-val');
-    const fpsDotEl = document.getElementById('hud-fps-dot');
-    if (fpsValEl) fpsValEl.textContent = `${fps} FPS`;
-    if (fpsDotEl) {
-      fpsDotEl.className = `fps-dot ${fps >= 48 ? 'good' : fps >= 30 ? 'mid' : 'low'}`;
+    const fpsText = `${fps} FPS`;
+    if (fpsText !== this.lastFpsText) {
+      this.lastFpsText = fpsText;
+      this.fpsValEl.textContent = fpsText;
+    }
+    const fpsClass = `fps-dot ${fps >= 48 ? 'good' : fps >= 30 ? 'mid' : 'low'}`;
+    if (fpsClass !== this.lastFpsClass) {
+      this.lastFpsClass = fpsClass;
+      this.fpsDotEl.className = fpsClass;
     }
     this.fpsChipEl.style.opacity = this.hudMode === 'minimal' ? '1' : '0.55';
 
@@ -1157,14 +1179,18 @@ export class UIManager {
           : ' <span class="hud-sep">·</span> RUNWAY';
     }
 
-    const txtEl = document.getElementById('hud-txt-line');
-    if (txtEl) {
-      const gpPrefix = gpConnected ? `${iconSvg('gamepad', 12)} ` : '';
-      txtEl.innerHTML = `${gpPrefix}${spdKts} KT <span class="hud-sep">·</span> ${altFt.toLocaleString()} FT <span class="hud-sep">·</span> ${String(hdg).padStart(3, '0')}° ${this.cardinalFromHeading(hdg)} <span class="hud-sep">·</span> THR ${thrPct}% <span class="hud-sep hud-hide-narrow">·</span> <span class="hud-hide-narrow">${clk}</span>${extraTag}`;
+    const gpPrefix = gpConnected ? `${iconSvg('gamepad', 12)} ` : '';
+    const hudText = `${gpPrefix}${spdKts} KT <span class="hud-sep">·</span> ${altFt.toLocaleString()} FT <span class="hud-sep">·</span> ${String(hdg).padStart(3, '0')}° ${this.cardinalFromHeading(hdg)} <span class="hud-sep">·</span> THR ${thrPct}% <span class="hud-sep hud-hide-narrow">·</span> <span class="hud-hide-narrow">${clk}</span>${extraTag}`;
+    if (hudText !== this.lastHudText) {
+      this.lastHudText = hudText;
+      this.hudTxtEl.innerHTML = hudText;
     }
 
-    const hudGearTxt = document.getElementById('hud-gear-txt');
-    if (hudGearTxt) hudGearTxt.textContent = telemetry.gearDown ? 'DN' : 'UP';
+    const gearText = telemetry.gearDown ? 'DN' : 'UP';
+    if (gearText !== this.lastGearText) {
+      this.lastGearText = gearText;
+      this.hudGearTxtEl.textContent = gearText;
+    }
 
     const pitchPx = Math.max(-28, Math.min(28, telemetry.pitchDeg * 1.1));
     this.horizonLineEl.style.transform = `translateY(${pitchPx}px) rotate(${-telemetry.rollDeg}deg)`;
@@ -1175,7 +1201,8 @@ export class UIManager {
       this.hudMode !== 'immersive';
     this.touchWrapEl.classList.toggle('hidden', !showTouch);
 
-    if (showTouch) {
+    if (showTouch && thrPct !== this.lastThrPct) {
+      this.lastThrPct = thrPct;
       this.thrFillEl.style.height = `${thrPct}%`;
       this.thrPctLabelEl.textContent = `${thrPct}%`;
     }

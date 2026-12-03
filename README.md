@@ -17,7 +17,7 @@ Soar between colossal white cumulus cloud towers, glide above patchwork emerald 
 ### 🛩 Detailed Light Aircraft & Dual-Mode Flight Physics
 - **3 Selectable PBR Light Aircraft**: *Cloudrunner SR-1* (low-wing touring monoplane), *Skyhawk Valley 180* (strut-braced high-wing cruiser), and *Albatross Glide-X* (long-span cloud soarer).
 - **Animated Control Surfaces**: Moving ailerons, elevator, rudder, deployable wing airbrakes, retractable tricycle landing gear, spinning 3-blade propeller + motion-blur disc, navigation strobes, and wingtip condensation trails.
-- **Relaxed Flight Mode (Default)** & **Normal Simulation Mode**: Full 6-DOF quaternion aerodynamics supporting peaceful stabilized cruising, manual runway takeoff, and smooth airport landings.
+- **Simulation Flight Mode (Default)** & **Relaxed Flight Mode**: Full 6-DOF quaternion aerodynamics supporting peaceful stabilized cruising, manual runway takeoff, and smooth airport landings.
 
 ### 🎮 PS4 DualShock 4, Bluetooth Gamepad, Android Touch & Desktop Controls
 - **Gamepad API**: Automatic detection for PS4 DualShock 4, PS5 DualSense, Xbox, and Bluetooth gamepads—complete with deadzone/sensitivity sliders, stick calibration, custom button/axis remapping, and a live **Controller Test Visualizer**.
@@ -31,7 +31,14 @@ Soar between colossal white cumulus cloud towers, glide above patchwork emerald 
 
 ---
 
-## 🆕 Dream Flight v3.0 Update
+## 🆕 Dream Flight v3.1 Update
+
+- **Real-metric SI aerodynamics** — lift and drag now use dynamic pressure (`q = ½ρV²`), ISA air density by altitude, aircraft mass/wing area, CL/CD curves, induced drag, sideslip force, ground effect, and propeller thrust from engine power/efficiency.
+- **Relative airflow & weather wind** — airspeed, angle of attack, sideslip, stall speed, and control authority respond to the weather wind and gusts instead of treating ground speed as airspeed.
+- **Fixed-step physics** — flight physics runs in 120 Hz substeps for steadier integration at variable frame rates; Simulation turns from banked lift rather than artificial yaw.
+- **Performance pass** — terrain/water height queries are cached for repeated same-frame samples, cloud-density checks run at about 8 Hz, and HUD DOM writes are skipped when the displayed values do not change.
+
+## Dream Flight v3.0 Update
 
 - **Simulation by default** — Simulation flight mode, stall simulation and collision damage are ON by default; Relaxed is opt-in in Settings → Flight.
 - **Ground takeoff by default** — Free Flight starts parked on Runway 36 (throttle 0, gear down). Throttle up and rotate like a real pilot; Landing Challenge still starts airborne on final.

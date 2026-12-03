@@ -68,6 +68,9 @@ class DreamFlightApp {
   private fpsFrames = 0;
   private fpsAccumTime = 0;
   private adaptiveDprScale = 1.0;
+  private cachedCloudDensity = 0;
+  private cloudDensityTimer = 0;
+  private readonly windVelocity = new THREE.Vector3();
 
   private flightStarted = false;
 
@@ -417,7 +420,13 @@ class DreamFlightApp {
 
     const preset = this.activeCompositeAtm;
     const weather = WEATHER_PRESETS[this.activeWeatherId];
-    const cloudDensity = this.clouds.getCloudDensityAt(this.physics.telemetry.position);
+    this.cloudDensityTimer -= dt;
+    if (this.cloudDensityTimer <= 0) {
+      this.cachedCloudDensity = this.clouds.getCloudDensityAt(this.physics.telemetry.position);
+      this.cloudDensityTimer = 0.12;
+    }
+    const cloudDensity = this.cachedCloudDensity;
+    this.windVelocity.set(5.2 * weather.windStrength, 0, -2.2 * weather.windStrength);
 
     if (!inMenu) {
       this.physics.update(
@@ -427,7 +436,8 @@ class DreamFlightApp {
         (x, z) => this.terrain.getWaterSurfaceHeight(x, z),
         (x, z) => this.terrain.classifySurface(x, z),
         cloudDensity,
-        weather.turbulenceBoost
+        weather.turbulenceBoost,
+        this.windVelocity
       );
 
       const h = this.physics.telemetry.haptics;
@@ -465,7 +475,8 @@ class DreamFlightApp {
         (x, z) => this.terrain.getWaterSurfaceHeight(x, z),
         (x, z) => this.terrain.classifySurface(x, z),
         cloudDensity,
-        0
+        0,
+        this.windVelocity
       );
       if (this.physics.telemetry.position.z < -4800) {
         this.physics.telemetry.position.z = 520;

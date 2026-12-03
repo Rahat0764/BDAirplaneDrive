@@ -1,7 +1,7 @@
 {
   "name": "dream-flight",
   "private": true,
-  "version": "1.1.0",
+  "version": "3.1.0",
   "type": "module",
   "description": "DREAM FLIGHT — A Peaceful, Photorealistic & Ghibli-Sunlit 3D Airplane Experience",
   "scripts": {
