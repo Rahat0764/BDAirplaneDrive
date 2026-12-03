@@ -12,6 +12,9 @@ const KTS_PER_MS = 1.94384;
 const MS_PER_KTS = 1 / KTS_PER_MS;
 const FT_PER_M = 3.28084;
 const GRAVITY = 9.81;
+const SEA_LEVEL_RHO = 1.225;
+const PHYSICS_STEP = 1 / 120;
+const TRIM_AOA_RAD = 0.012;
 
 export interface SpawnPreset {
   position: THREE.Vector3;
@@ -47,11 +50,29 @@ export class FlightPhysics {
   private angVelYaw = 0;
   private gearCompression = 0;
   private crashSliding = false;
+  // v3.1 real-metric aero state (SI units, reused without per-frame allocation)
+  private aeroAirspeed = 0;
+  private aeroGroundSpeed = 0;
+  private aeroAoA = 0;
+  private aeroBeta = 0;
+  private aeroQ = 0;
+  private aeroRho = SEA_LEVEL_RHO;
+  private aeroCL = 0;
+  private aeroCD = 0;
+  private aeroLiftForce = 0;
+  private aeroDragForce = 0;
+  private aeroThrustForce = 0;
+  private aeroSideForce = 0;
+  private aeroStallSpeed = 0;
+  private aeroStallDepth = 0;
+  private lastSurfaceY: number | null = null;
 
   private readonly tmpForward = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
   private readonly tmpVelDir = new THREE.Vector3();
+  private readonly tmpAirVel = new THREE.Vector3();
+  private readonly tmpLiftDir = new THREE.Vector3();
   private readonly tmpForce = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpQuat2 = new THREE.Quaternion();
@@ -126,6 +147,111 @@ export class FlightPhysics {
     return { ...this.options };
   }
 
+  /**
+   * Computes the SI-unit aerodynamic state from relative airflow.
+   * Forces use q = 1/2 * rho * V^2, L = q*S*CL and D = q*S*CD.
+   * tmpForward/tmpRight/tmpUp must already match the current orientation.
+   */
+  private computeAero(
+    spec: (typeof AIRCRAFT_SPECS)[AircraftVariantId],
+    windVelocity: THREE.Vector3 | undefined,
+    weatherTurbulence: number
+  ): void {
+    const t = this.telemetry;
+
+    this.tmpAirVel.copy(t.velocity);
+    if (windVelocity) this.tmpAirVel.sub(windVelocity);
+
+    const gustScale = weatherTurbulence * 2.1 + t.cloudDensity * 1.15;
+    if (gustScale > 0.001 && !t.onGround) {
+      this.tmpAirVel.x += noise2D(this.turbulenceClock * 1.31, 12.3) * gustScale;
+      this.tmpAirVel.y += noise2D(this.turbulenceClock * 1.73, 6.8) * gustScale * 0.34;
+      this.tmpAirVel.z += noise2D(this.turbulenceClock * 1.13, 21.6) * gustScale;
+    }
+
+    this.aeroGroundSpeed = Math.hypot(t.velocity.x, t.velocity.z);
+    this.aeroAirspeed = this.tmpAirVel.length();
+    if (this.aeroAirspeed > 0.1) {
+      this.tmpVelDir.copy(this.tmpAirVel).divideScalar(this.aeroAirspeed);
+    } else {
+      this.tmpVelDir.copy(this.tmpForward);
+    }
+
+    const u = this.tmpAirVel.dot(this.tmpForward);
+    const vRight = this.tmpAirVel.dot(this.tmpRight);
+    const wUp = this.tmpAirVel.dot(this.tmpUp);
+    this.aeroAoA = clamp(Math.atan2(-wUp, Math.max(u, 0.1)), -1.2, 1.2);
+    this.aeroBeta = Math.asin(clamp(vRight / Math.max(this.aeroAirspeed, 0.1), -1, 1));
+
+    const altitude = clamp(t.position.y, 0, 11000);
+    this.aeroRho = SEA_LEVEL_RHO * Math.pow(Math.max(0.18, 1 - 2.25577e-5 * altitude), 4.2561);
+    this.aeroQ = 0.5 * this.aeroRho * this.aeroAirspeed * this.aeroAirspeed;
+    this.aeroStallSpeed = Math.sqrt(
+      (2 * spec.massKg * GRAVITY) / Math.max(this.aeroRho * spec.wingAreaM2 * spec.clMax, 0.001)
+    );
+
+    const criticalAoA = (spec.clMax - spec.cl0) / spec.clAlphaPerRad;
+    const negativeCriticalAoA = (spec.clMax * 0.58 + spec.cl0) / spec.clAlphaPerRad;
+    let cl = spec.cl0 + spec.clAlphaPerRad * this.aeroAoA;
+    if (this.aeroAoA > criticalAoA) {
+      cl = spec.clMax - Math.min(0.68, (this.aeroAoA - criticalAoA) * 2.35);
+    } else if (this.aeroAoA < -negativeCriticalAoA) {
+      cl = -spec.clMax * 0.58 + Math.min(0.42, (-this.aeroAoA - negativeCriticalAoA) * 1.8);
+    }
+
+    const speedStallDepth = clamp(
+      (this.aeroStallSpeed - this.aeroAirspeed) / Math.max(this.aeroStallSpeed * 0.35, 1),
+      0,
+      1
+    );
+    const aoaStallDepth = clamp(
+      Math.max(
+        (this.aeroAoA - criticalAoA) / 0.12,
+        (-this.aeroAoA - negativeCriticalAoA) / 0.12
+      ),
+      0,
+      1
+    );
+    this.aeroStallDepth = Math.max(speedStallDepth, aoaStallDepth);
+
+    let geLiftFactor = 1;
+    let geInducedFactor = 1;
+    if (this.lastSurfaceY !== null) {
+      const heightAboveSurface = t.position.y - this.lastSurfaceY;
+      if (heightAboveSurface > 0 && heightAboveSurface < spec.wingSpan) {
+        const geAmount = 1 - heightAboveSurface / spec.wingSpan;
+        geLiftFactor = 1 + 0.14 * geAmount;
+        geInducedFactor = 1 - 0.38 * geAmount;
+      }
+    }
+
+    this.aeroCL = cl * geLiftFactor;
+    const aspectRatio = (spec.wingSpan * spec.wingSpan) / spec.wingAreaM2;
+    const inducedK = 1 / (Math.PI * aspectRatio * spec.oswaldEfficiency);
+    this.aeroCD =
+      spec.cd0 +
+      inducedK * this.aeroCL * this.aeroCL * geInducedFactor +
+      t.gearDeployAnim * 0.012 +
+      t.airbrakeAnim * 0.055 +
+      this.aeroStallDepth * this.aeroStallDepth * 0.16 +
+      this.aeroBeta * this.aeroBeta * 0.22;
+
+    this.aeroLiftForce = this.aeroQ * spec.wingAreaM2 * this.aeroCL;
+    this.aeroDragForce = this.aeroQ * spec.wingAreaM2 * this.aeroCD;
+    this.aeroSideForce = -this.aeroQ * spec.wingAreaM2 * 0.55 * this.aeroBeta;
+
+    const propThrust =
+      (spec.propEfficiency * spec.enginePowerW) / Math.max(this.aeroAirspeed, 7);
+    this.aeroThrustForce = t.throttle * Math.min(spec.maxStaticThrustN, propThrust);
+
+    this.tmpLiftDir.crossVectors(this.tmpRight, this.tmpVelDir);
+    if (this.tmpLiftDir.lengthSq() < 1e-6) {
+      this.tmpLiftDir.copy(this.tmpUp);
+    } else {
+      this.tmpLiftDir.normalize();
+    }
+  }
+
   public spawn(preset: SpawnPreset): void {
     const t = this.telemetry;
     t.position.copy(preset.position);
@@ -139,7 +265,17 @@ export class FlightPhysics {
     t.up.set(0, 1, 0).applyQuaternion(t.quaternion).normalize();
 
     const speedMs = preset.airspeedKts * MS_PER_KTS;
-    t.velocity.copy(t.forward).multiplyScalar(speedMs);
+    if (preset.onGround) {
+      t.velocity.copy(t.forward).multiplyScalar(speedMs);
+    } else {
+      // Airborne spawns start at trim angle of attack instead of zero-AoA sink.
+      this.tmpVec
+        .copy(t.forward)
+        .multiplyScalar(Math.cos(TRIM_AOA_RAD))
+        .addScaledVector(t.up, -Math.sin(TRIM_AOA_RAD))
+        .normalize();
+      t.velocity.copy(this.tmpVec).multiplyScalar(speedMs);
+    }
     t.airspeedMs = speedMs;
     t.airspeedKts = preset.airspeedKts;
     t.altitudeM = preset.position.y;
@@ -173,6 +309,12 @@ export class FlightPhysics {
     t.gearCompression = this.gearCompression;
     this.crashSliding = false;
     this.crashCooldown = 0;
+    this.lastSurfaceY = null;
+    this.aeroAirspeed = speedMs;
+    this.aeroGroundSpeed = speedMs;
+    this.aeroAoA = 0;
+    this.aeroBeta = 0;
+    this.aeroStallDepth = 0;
   }
 
   public update(
@@ -182,15 +324,59 @@ export class FlightPhysics {
     getWaterSurfaceHeight: (x: number, z: number) => number | null,
     classifySurface: (x: number, z: number) => 'runway' | 'highway' | 'water' | 'terrain',
     cloudDensity: number,
-    weatherTurbulence = 0
+    weatherTurbulence = 0,
+    windVelocity?: THREE.Vector3
   ): void {
-    const dt = Math.min(rawDt, 0.05);
+    const frameDt = Math.min(rawDt, 0.05);
+    const steps = Math.max(1, Math.min(6, Math.ceil(frameDt / PHYSICS_STEP)));
+    const stepDt = frameDt / steps;
+    const t = this.telemetry;
+
+    t.haptics.touchdownIntensity = 0;
+    t.haptics.scrapeIntensity = 0;
+    t.haptics.groundRollSpeedNorm = 0;
+
+    let frameTouchdown = 0;
+    let frameScrape = 0;
+    let frameGroundRoll = 0;
+    for (let i = 0; i < steps; i++) {
+      this.stepOnce(
+        stepDt,
+        inputs,
+        getTerrainHeight,
+        getWaterSurfaceHeight,
+        classifySurface,
+        cloudDensity,
+        weatherTurbulence,
+        windVelocity,
+        i === 0
+      );
+      frameTouchdown = Math.max(frameTouchdown, t.haptics.touchdownIntensity);
+      frameScrape = Math.max(frameScrape, t.haptics.scrapeIntensity);
+      frameGroundRoll = Math.max(frameGroundRoll, t.haptics.groundRollSpeedNorm);
+      if (t.crashed) break;
+    }
+
+    t.haptics.touchdownIntensity = frameTouchdown;
+    t.haptics.scrapeIntensity = frameScrape;
+    t.haptics.groundRollSpeedNorm = frameGroundRoll;
+  }
+
+  private stepOnce(
+    dt: number,
+    inputs: ControlInputs,
+    getTerrainHeight: (x: number, z: number) => number,
+    getWaterSurfaceHeight: (x: number, z: number) => number | null,
+    classifySurface: (x: number, z: number) => 'runway' | 'highway' | 'water' | 'terrain',
+    cloudDensity: number,
+    weatherTurbulence: number,
+    windVelocity: THREE.Vector3 | undefined,
+    allowToggle: boolean
+  ): void {
     const t = this.telemetry;
     const spec = AIRCRAFT_SPECS[this.variant];
     const isRelaxed = this.options.flightMode === 'relaxed';
 
-    t.haptics.touchdownIntensity = 0;
-    t.haptics.scrapeIntensity = 0;
     t.haptics.groundRollSpeedNorm = 0;
     t.waterSkimIntensity = 0;
     if (this.scrapeCooldown > 0) this.scrapeCooldown -= dt;
@@ -204,6 +390,7 @@ export class FlightPhysics {
         const surfY = getTerrainHeight(t.position.x, t.position.z);
         const wY = getWaterSurfaceHeight(t.position.x, t.position.z);
         const effY = wY !== null ? Math.max(surfY, wY) : Math.max(0, surfY);
+        this.lastSurfaceY = effY;
         const fric = 2.2;
         t.velocity.multiplyScalar(Math.max(0, 1 - fric * dt));
         if (t.velocity.y < 0) t.velocity.y = 0;
@@ -219,7 +406,7 @@ export class FlightPhysics {
       return;
     }
 
-    if (inputs.toggleGear && !t.onGround) {
+    if (allowToggle && inputs.toggleGear && !t.onGround) {
       t.gearDown = !t.gearDown;
     }
     const targetGear = t.gearDown ? 1.0 : 0.0;
@@ -265,25 +452,41 @@ export class FlightPhysics {
 
     const stallMs = spec.stallSpeedKts * MS_PER_KTS;
     const maxMs = spec.maxSpeedKts * MS_PER_KTS;
-    const speedAuthority = clamp(t.airspeedMs / (stallMs * 1.15), 0.24, 1.25);
+    this.computeAero(spec, windVelocity, weatherTurbulence);
 
-    // prop wash: at low speed / high throttle the prop blast restores some authority
-    const propWash = t.throttle * clamp(1 - t.airspeedMs / Math.max(stallMs * 1.25, 1), 0, 1) * 0.38;
-    const authority = clamp(speedAuthority + propWash, 0.24, 1.35);
+    // Control authority follows dynamic pressure; prop wash adds tail airflow at low speed.
+    const qRef = 0.5 * SEA_LEVEL_RHO * stallMs * stallMs;
+    const propWashQ =
+      t.throttle * 260 * clamp(1 - this.aeroAirspeed / Math.max(stallMs * 1.35, 1), 0, 1);
+    const authority = clamp((this.aeroQ + propWashQ) / Math.max(qRef, 1), 0.16, 1.35);
     let pitchRateCmd = this.smoothedPitchIn * spec.pitchRate * authority;
     let rollRateCmd = -this.smoothedRollIn * spec.rollRate * authority;
     let yawRateCmd = -this.smoothedYawIn * spec.yawRate * authority;
     if (!isRelaxed && !t.onGround) {
       yawRateCmd += this.smoothedRollIn * 0.16 * authority; // adverse yaw
-      rollRateCmd += t.throttle * 0.018; // prop torque
+      rollRateCmd += t.throttle * 0.006; // prop torque
+      // Aerodynamic stability: pitch seeks trim AoA, yaw seeks the relative wind,
+      // dihedral responds to sideslip, and mild spiral stability resists slow bank drift.
+      pitchRateCmd += clamp((TRIM_AOA_RAD - this.aeroAoA) * 2.2, -0.8, 0.8);
+      pitchRateCmd -= this.angVelPitch * 0.22;
+      yawRateCmd += clamp(-this.aeroBeta * 1.15, -0.6, 0.6);
+      yawRateCmd -= this.angVelYaw * 0.18;
+      rollRateCmd += clamp(this.aeroBeta * 0.55, -0.35, 0.35);
+      rollRateCmd += clamp(currentRollRad * 0.35, -0.18, 0.18);
     }
 
     if (!t.onGround) {
-      const bankTurnRate = -Math.sin(currentRollRad) * (GRAVITY / Math.max(t.airspeedMs, 18)) * 0.92;
-      const worldTurnQuat = this.tmpQuat.setFromAxisAngle(this.worldUp, bankTurnRate * dt);
-      t.quaternion.premultiply(worldTurnQuat);
+      if (isRelaxed) {
+        const bankTurnRate =
+          -Math.sin(currentRollRad) * (GRAVITY / Math.max(this.aeroAirspeed, 18)) * 0.5;
+        const worldTurnQuat = this.tmpQuat.setFromAxisAngle(this.worldUp, bankTurnRate * dt);
+        t.quaternion.premultiply(worldTurnQuat);
+      }
+      // Simulation mode turns from banked lift; no artificial yaw is added.
     } else {
-      const steerFade = clamp(t.airspeedMs / 10, 0, 1) * clamp(1.18 - t.airspeedMs / 55, 0.32, 1);
+      const steerFade =
+        clamp(this.aeroGroundSpeed / 10, 0, 1) *
+        clamp(1.18 - this.aeroGroundSpeed / 55, 0.32, 1);
       const groundSteer =
         (-this.smoothedYawIn - this.smoothedRollIn * 0.65) * 0.96 * steerFade;
       const steerQuat = this.tmpQuat.setFromAxisAngle(this.worldUp, groundSteer * dt);
@@ -309,23 +512,26 @@ export class FlightPhysics {
     const turbScale =
       (isRelaxed ? 0.016 : 0.052) *
       (1.0 + cloudDensity * 1.4 + weatherTurbulence * 1.65) *
-      clamp(t.airspeedMs / 40, 0, 1);
+      clamp(this.aeroAirspeed / 40, 0, 1);
     const turbRoll = noise2D(this.turbulenceClock, 1.7) * turbScale;
     const turbPitch = noise2D(this.turbulenceClock, 9.3) * turbScale * 0.65;
 
-    const isAirborneSlow = !t.onGround && t.airspeedMs < stallMs;
-    t.stalling = this.options.stallSimulation && isAirborneSlow;
+    t.stalling = this.options.stallSimulation && !t.onGround && this.aeroStallDepth > 0.02;
     if (t.stalling) {
-      const stallDepth = clamp((stallMs - t.airspeedMs) / Math.max(stallMs * 0.35, 1), 0, 1);
-      pitchRateCmd -= stallDepth * (isRelaxed ? 0.35 : 0.78);
-      rollRateCmd += noise2D(this.turbulenceClock * 3.5, 4.2) * stallDepth * (isRelaxed ? 0.08 : 0.32);
+      pitchRateCmd -= this.aeroStallDepth * (isRelaxed ? 0.35 : 0.78);
+      rollRateCmd +=
+        noise2D(this.turbulenceClock * 3.5, 4.2) *
+        this.aeroStallDepth *
+        (isRelaxed ? 0.08 : 0.32);
     }
 
-    // v3 angular inertia/damping: angular velocity eases toward commanded rate
-    const angBlend = Math.min(1, dt * (isRelaxed ? 10 : 6.0));
-    this.angVelPitch += (pitchRateCmd - this.angVelPitch) * angBlend;
-    this.angVelRoll += (rollRateCmd - this.angVelRoll) * angBlend;
-    this.angVelYaw += (yawRateCmd - this.angVelYaw) * angBlend;
+    // Angular inertia/damping: response strengthens with dynamic pressure.
+    const pitchBlend = Math.min(1, dt * (isRelaxed ? 10 : clamp(2.4 + this.aeroQ / 240, 2.4, 6.8)));
+    const rollBlend = Math.min(1, dt * (isRelaxed ? 10 : clamp(2.8 + this.aeroQ / 220, 2.8, 7.5)));
+    const yawBlend = Math.min(1, dt * (isRelaxed ? 10 : clamp(2.0 + this.aeroQ / 300, 2.0, 5.5)));
+    this.angVelPitch += (pitchRateCmd - this.angVelPitch) * pitchBlend;
+    this.angVelRoll += (rollRateCmd - this.angVelRoll) * rollBlend;
+    this.angVelYaw += (yawRateCmd - this.angVelYaw) * yawBlend;
     const qPitch = this.tmpQuat.setFromAxisAngle(this.axisX, (this.angVelPitch + turbPitch) * dt);
     // reuse separate temps (tmpQuat is overwritten above, so use dedicated quats in sequence)
     t.quaternion.multiply(qPitch);
@@ -338,57 +544,36 @@ export class FlightPhysics {
     this.tmpRight.set(1, 0, 0).applyQuaternion(t.quaternion).normalize();
     this.tmpUp.set(0, 1, 0).applyQuaternion(t.quaternion).normalize();
 
-    const speed = t.velocity.length();
-    if (speed > 0.1) {
-      this.tmpVelDir.copy(t.velocity).divideScalar(speed);
-    } else {
-      this.tmpVelDir.copy(this.tmpForward);
-    }
+    this.computeAero(spec, windVelocity, weatherTurbulence);
 
-    const sinAoA = clamp(-this.tmpVelDir.dot(this.tmpUp), -0.6, 0.6);
-    const aoaRad = Math.asin(sinAoA);
-
-    const maxThrustAccel = isRelaxed ? 8.0 : 7.0;
-    const speedFalloff = 1.0 - clamp(speed / (maxMs * 1.18), 0, 0.65);
-    const thrustAccel = t.throttle * maxThrustAccel * speedFalloff;
-
-    const gearDrag = t.gearDeployAnim * 0.00055;
-    const brakeDrag = t.airbrakeAnim * (t.onGround ? 0.0095 : 0.0034);
-    const inducedDrag = aoaRad * aoaRad * 0.0042;
-    const baseDragCoeff = 0.00118 + gearDrag + brakeDrag + inducedDrag;
-    const dragAccel = speed * speed * baseDragCoeff + (t.onGround && t.airbrakeActive ? 5.2 : 0);
-
-    const effectiveAoA = aoaRad + 0.068;
-    let cl = clamp(effectiveAoA * 9.5, -0.8, 1.55) * spec.liftFactor;
-    if (this.options.stallSimulation && Math.abs(effectiveAoA) > 0.29) {
-      cl *= isRelaxed ? 0.72 : 0.48;
-    }
-
-    // v3 ground effect: extra lift / less induced drag within ~one wingspan of surface
-    const preGroundY = getTerrainHeight(t.position.x, t.position.z);
-    const preWaterY = getWaterSurfaceHeight(t.position.x, t.position.z);
-    const preSurfY = preWaterY !== null ? Math.max(preGroundY, preWaterY) : Math.max(0, preGroundY);
-    const hAboveSurf = t.position.y - preSurfY;
-    const geFactor = !t.onGround && hAboveSurf > 0 && hAboveSurf < spec.wingSpan
-      ? 1 + 0.20 * (1 - hAboveSurf / spec.wingSpan) : 1;
-    let liftAccel = cl * GRAVITY * clamp(speed / (stallMs * 1.18), 0, 1.38) * geFactor;
     if (isRelaxed && !t.onGround && t.throttle > 0.35) {
-      liftAccel = Math.max(liftAccel, GRAVITY * clamp(speed / (stallMs * 1.02), 0, 1.04) * this.tmpUp.y);
+      const assistedLift =
+        spec.massKg * GRAVITY * clamp(this.aeroAirspeed / Math.max(this.aeroStallSpeed, 1), 0, 1) * 0.96;
+      this.aeroLiftForce = Math.max(this.aeroLiftForce, assistedLift);
     }
 
+    const liftAccel = this.aeroLiftForce / spec.massKg;
     this.tmpForce.set(0, -GRAVITY, 0);
-    this.tmpForce.addScaledVector(this.tmpForward, thrustAccel);
-    this.tmpForce.addScaledVector(this.tmpVelDir, -dragAccel);
-    this.tmpForce.addScaledVector(this.tmpUp, liftAccel);
+    this.tmpForce.addScaledVector(this.tmpForward, this.aeroThrustForce / spec.massKg);
+    this.tmpForce.addScaledVector(this.tmpVelDir, -this.aeroDragForce / spec.massKg);
+    this.tmpForce.addScaledVector(this.tmpLiftDir, liftAccel);
+    this.tmpForce.addScaledVector(this.tmpRight, this.aeroSideForce / spec.massKg);
 
     t.velocity.addScaledVector(this.tmpForce, dt);
 
     const newSpeed = t.velocity.length();
     if (newSpeed > 0.5) {
-      const alignBlend = Math.min(1, dt * (isRelaxed ? 2.8 : 1.65));
-      this.tmpVelDir.copy(t.velocity).divideScalar(newSpeed);
-      this.tmpVelDir.lerp(this.tmpForward, alignBlend).normalize();
-      t.velocity.copy(this.tmpVelDir).multiplyScalar(clamp(newSpeed, 0, maxMs * 1.2));
+      if (isRelaxed) {
+        const alignBlend = Math.min(1, dt * 1.1);
+        this.tmpVelDir.copy(t.velocity).divideScalar(newSpeed);
+        this.tmpVelDir.lerp(this.tmpForward, alignBlend).normalize();
+        t.velocity.copy(this.tmpVelDir).multiplyScalar(newSpeed);
+      }
+      // Safety bound only; drag, thrust and gravity set the normal speed envelope.
+      const safetyMax = maxMs * 1.45;
+      if (newSpeed > safetyMax) {
+        t.velocity.multiplyScalar(safetyMax / newSpeed);
+      }
     }
 
     t.position.addScaledVector(t.velocity, dt);
@@ -410,12 +595,15 @@ export class FlightPhysics {
     const waterY = getWaterSurfaceHeight(t.position.x, t.position.z);
     const surfKind = classifySurface(t.position.x, t.position.z);
     const effectiveSurfaceY = waterY !== null ? Math.max(rawGroundY, waterY) : Math.max(0.0, rawGroundY);
+    this.lastSurfaceY = effectiveSurfaceY;
+    const groundSpeed = Math.hypot(t.velocity.x, t.velocity.z);
 
     // Low-altitude ground-effect water spray when skimming just above the sea!
     if (surfKind === 'water' && waterY !== null) {
       const heightAboveWave = t.position.y - waterY;
-      if (heightAboveWave < 5.5 && t.airspeedMs > 14) {
-        t.waterSkimIntensity = clamp((5.5 - heightAboveWave) / 4.2, 0, 0.55) * clamp(t.airspeedMs / 45, 0, 1);
+      if (heightAboveWave < 5.5 && groundSpeed > 14) {
+        t.waterSkimIntensity =
+          clamp((5.5 - heightAboveWave) / 4.2, 0, 0.55) * clamp(groundSpeed / 45, 0, 1);
       }
     }
 
@@ -451,7 +639,7 @@ export class FlightPhysics {
         // REALISTIC HYDROPLANING, BUOYANCY & WAVE BOBBING PHYSICS!
         t.surfaceType = 'water';
         const submergeDepth = minCenterY - t.position.y;
-        const speedNorm = clamp(t.airspeedMs / 48, 0, 1);
+        const speedNorm = clamp(groundSpeed / 48, 0, 1);
 
         // Buoyancy + hydrodynamic planing lift pushes smoothly along wave surface
         const buoyancyAccel = submergeDepth * 26.0 + speedNorm * 4.2;
@@ -459,11 +647,12 @@ export class FlightPhysics {
         t.position.y = Math.max(effectiveSurfaceY + 0.48, t.position.y);
 
         // v3 slow-speed draft: below ~8 m/s the hull sinks a bit and drag rises
-        if (t.airspeedMs < 8) {
+        if (groundSpeed < 8) {
           t.position.y = Math.max(effectiveSurfaceY + 0.30, t.position.y - dt * 0.35);
         }
         // Realistic water drag slows aircraft gently while skimming
-        const waterDrag = 0.42 + (t.airbrakeActive ? 0.95 : 0.0) + (t.gearDown ? 0.25 : 0.0) + (t.airspeedMs < 8 ? 0.85 : 0);
+        const waterDrag =
+          0.42 + (t.airbrakeActive ? 0.95 : 0.0) + (t.gearDown ? 0.25 : 0.0) + (groundSpeed < 8 ? 0.85 : 0);
         t.velocity.x *= Math.max(0, 1 - waterDrag * dt);
         t.velocity.z *= Math.max(0, 1 - waterDrag * dt);
 
@@ -495,9 +684,10 @@ export class FlightPhysics {
         }
 
         if (t.velocity.y < 0) t.velocity.y = 0;
-        t.onGround = liftAccel * this.tmpUp.y < GRAVITY * 1.02;
+        const verticalLiftAccel = liftAccel * this.tmpLiftDir.y;
+        t.onGround = verticalLiftAccel < GRAVITY * 1.01;
 
-        const rollNorm = clamp(t.airspeedMs / 55, 0, 1);
+        const rollNorm = clamp(groundSpeed / 55, 0, 1);
         t.haptics.groundRollSpeedNorm = isPaved ? rollNorm * 0.42 : rollNorm * 0.85;
 
         this.tmpEuler.setFromQuaternion(t.quaternion, 'YXZ');
@@ -505,13 +695,41 @@ export class FlightPhysics {
         this.tmpEuler.x = clamp(this.tmpEuler.x, -0.05, 0.24);
         t.quaternion.setFromEuler(this.tmpEuler);
 
+        // Tire lateral grip removes most sideways slip while rolling.
+        const fwdLen = Math.hypot(this.tmpForward.x, this.tmpForward.z);
+        if (fwdLen > 0.01) {
+          const ux = this.tmpForward.x / fwdLen;
+          const uz = this.tmpForward.z / fwdLen;
+          const forwardSpeed = Math.max(0, t.velocity.x * ux + t.velocity.z * uz);
+          const lateralX = t.velocity.x - ux * forwardSpeed;
+          const lateralZ = t.velocity.z - uz * forwardSpeed;
+          const lateralGrip = isPaved ? 0.94 : 0.78;
+          t.velocity.x = ux * forwardSpeed + lateralX * (1 - lateralGrip);
+          t.velocity.z = uz * forwardSpeed + lateralZ * (1 - lateralGrip);
+        }
+
+        // Rolling/braking friction is mu * normal load, so lift unloads the gear near liftoff.
         const braking = t.airbrakeActive || t.throttle < 0.1;
-        const rollFriction = surfKind === 'runway'
-          ? braking ? 0.55 : 0.045
-          : surfKind === 'highway'
-          ? braking ? 0.72 : 0.08
-          : braking ? 1.15 : 0.24;
-        t.velocity.multiplyScalar(Math.max(0, 1 - dt * rollFriction));
+        const frictionMu =
+          surfKind === 'runway'
+            ? braking
+              ? 0.38
+              : 0.025
+            : surfKind === 'highway'
+              ? braking
+                ? 0.42
+                : 0.04
+              : braking
+                ? 0.55
+                : 0.12;
+        const normalLoadFactor = clamp(1 - verticalLiftAccel / GRAVITY, 0, 1);
+        const currentGroundSpeed = Math.hypot(t.velocity.x, t.velocity.z);
+        if (currentGroundSpeed > 0.01) {
+          const frictionDecel = frictionMu * GRAVITY * normalLoadFactor;
+          const frictionScale = Math.max(0, 1 - (frictionDecel * dt) / currentGroundSpeed);
+          t.velocity.x *= frictionScale;
+          t.velocity.z *= frictionScale;
+        }
         // v3 suspension: rest compression on ground, bounce on touchdown
         if (!this.wasOnGround && impactVertSpeed > 0.5) {
           this.gearCompression = clamp(0.08 + impactVertSpeed * 0.028, 0.08, 0.25);
@@ -544,9 +762,15 @@ export class FlightPhysics {
 
     this.wasOnGround = t.onGround;
 
+    this.tmpForward.set(0, 0, -1).applyQuaternion(t.quaternion).normalize();
+    this.tmpRight.set(1, 0, 0).applyQuaternion(t.quaternion).normalize();
+    this.tmpUp.set(0, 1, 0).applyQuaternion(t.quaternion).normalize();
+    this.computeAero(spec, windVelocity, weatherTurbulence);
+    t.stalling = this.options.stallSimulation && !t.onGround && this.aeroStallDepth > 0.02;
+
     t.forward.copy(this.tmpForward);
     t.up.copy(this.tmpUp);
-    t.airspeedMs = t.velocity.length();
+    t.airspeedMs = this.aeroAirspeed;
     t.airspeedKts = t.airspeedMs * KTS_PER_MS;
     t.altitudeM = t.position.y;
     t.altitudeFt = t.position.y * FT_PER_M;
@@ -557,7 +781,9 @@ export class FlightPhysics {
     t.headingDeg = ((THREE.MathUtils.radToDeg(flatHeadingRad) % 360) + 360) % 360;
     t.pitchDeg = THREE.MathUtils.radToDeg(Math.asin(clamp(this.tmpForward.y, -1, 1)));
     t.rollDeg = THREE.MathUtils.radToDeg(-Math.asin(clamp(this.tmpRight.y, -1, 1)));
-    t.gForce = clamp(liftAccel / GRAVITY, -0.5, 4.5);
+    t.gForce = t.onGround
+      ? 1
+      : clamp(this.aeroLiftForce / (spec.massKg * GRAVITY), -1, 5);
   }
 
   public recoverInAir(): void {

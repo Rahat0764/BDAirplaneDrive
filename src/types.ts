@@ -60,6 +60,17 @@ export interface AircraftSpec {
   yawRate: number;
   liftFactor: number;
   wingSpan: number;
+  /** Real-metric aerodynamic/propulsion data (SI units). */
+  massKg: number;
+  wingAreaM2: number;
+  enginePowerW: number;
+  propEfficiency: number;
+  maxStaticThrustN: number;
+  cd0: number;
+  oswaldEfficiency: number;
+  cl0: number;
+  clAlphaPerRad: number;
+  clMax: number;
   accentColor: string;
 }
 

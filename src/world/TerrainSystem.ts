@@ -46,6 +46,14 @@ export class TerrainSystem {
   private lighthouseSpot: THREE.PointLight | null = null;
   private birdFlockGroup = new THREE.Group();
   private currentElapsed = 0;
+  private rawHeightCache = { x: Number.NaN, z: Number.NaN, value: 0 };
+  private terrainHeightCache = { x: Number.NaN, z: Number.NaN, value: 0 };
+  private waterHeightCache = {
+    x: Number.NaN,
+    z: Number.NaN,
+    elapsed: Number.NaN,
+    value: null as number | null,
+  };
 
   private terrainMat: THREE.MeshStandardMaterial;
   private waterMat: THREE.ShaderMaterial;
@@ -193,23 +201,38 @@ export class TerrainSystem {
   }
 
   public getWaterSurfaceHeight(x: number, z: number): number | null {
+    if (
+      this.waterHeightCache.x === x &&
+      this.waterHeightCache.z === z &&
+      this.waterHeightCache.elapsed === this.currentElapsed
+    ) {
+      return this.waterHeightCache.value;
+    }
+
+    let value: number | null = null;
     // River channel
     if (z > -6500 && z < 2350 && Math.abs(x - this.riverCenterX(z)) < 36) {
-      return this.riverSurfaceY(z);
+      value = this.riverSurfaceY(z);
+    } else {
+      // Alpine Mirror Lake
+      const lakeDist = Math.hypot((x + 260) * 0.85, (z + 4750) * 0.65);
+      if (lakeDist < 460) {
+        value = 12.5 + Math.sin(x * 0.05 + this.currentElapsed * 1.6) * 0.1;
+      } else if (this.getRawLandHeight(x, z) < 0.85) {
+        // Open Sea with live Gerstner swells
+        value = this.getOceanWaveHeight(x, z, this.currentElapsed);
+      }
     }
-    // Alpine Mirror Lake
-    const lakeDist = Math.hypot((x + 260) * 0.85, (z + 4750) * 0.65);
-    if (lakeDist < 460) {
-      return 12.5 + Math.sin(x * 0.05 + this.currentElapsed * 1.6) * 0.1;
-    }
-    // Open Sea with live Gerstner swells
-    if (this.getRawLandHeight(x, z) < 0.85) {
-      return this.getOceanWaveHeight(x, z, this.currentElapsed);
-    }
-    return null;
+
+    this.waterHeightCache = { x, z, elapsed: this.currentElapsed, value };
+    return value;
   }
 
   private getRawLandHeight(x: number, z: number): number {
+    if (this.rawHeightCache.x === x && this.rawHeightCache.z === z) {
+      return this.rawHeightCache.value;
+    }
+
     const distFromOrigin = Math.hypot(x, z + 1200);
     const coastFade = 1.0 - smoothstep(7400, 10600, distFromOrigin);
     const bayMask = smoothstep(-2350, -4700, x) + smoothstep(-5850, -8200, z);
@@ -232,7 +255,9 @@ export class TerrainSystem {
       h = THREE.MathUtils.lerp(h, islandH, clamp(bayMask, 0, 1));
     }
 
-    return h * coastFade - (1.0 - coastFade) * 28.0;
+    const value = h * coastFade - (1.0 - coastFade) * 28.0;
+    this.rawHeightCache = { x, z, value };
+    return value;
   }
 
   /**
@@ -240,6 +265,10 @@ export class TerrainSystem {
    * including flat grading for both airports, the 7.4 km Landable Scenic Highway, and the River Bridge!
    */
   public getTerrainHeight(x: number, z: number): number {
+    if (this.terrainHeightCache.x === x && this.terrainHeightCache.z === z) {
+      return this.terrainHeightCache.value;
+    }
+
     let h = this.getRawLandHeight(x, z);
 
     // 1. Carve flowing valley river bed cleanly below riverSurfaceY(z)
@@ -273,7 +302,9 @@ export class TerrainSystem {
 
     // 4. Support Cross-Valley River Bridge Deck at z = -1220 so planes can even land/roll across the bridge!
     if (Math.abs(z + 1220) <= 10.0 && x >= -465 && x <= 385) {
-      return Math.max(h, 31.4);
+      const value = Math.max(h, 31.4);
+      this.terrainHeightCache = { x, z, value };
+      return value;
     }
 
     // 5. Grade Dream Valley Airport Plateau (Runway 36/18)
@@ -292,6 +323,7 @@ export class TerrainSystem {
       h = THREE.MathUtils.lerp(h, this.airport.islandRunwayCenter.y, islFlatten);
     }
 
+    this.terrainHeightCache = { x, z, value: h };
     return h;
   }
 
