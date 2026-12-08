@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WeatherConfig } from '../types';
+import { GraphicsConfig, WeatherConfig } from '../types';
 import { clamp } from '../utils/noise';
 
 /**
@@ -150,6 +150,18 @@ export class WeatherFX {
     this.snowMesh.visible = activeMotes > 0.02;
     this.snowMat.color.setHex(this.snowIntensity > 0.1 ? 0xf2f8ff : 0xfff3cf);
     this.snowMat.opacity = 0.76 * activeMotes;
+  }
+
+  /**
+   * Wire the graphics preset's particle budget (GraphicsConfig.mistParticles)
+   * to the live instanced counts, so Ultra Low genuinely draws fewer motes
+   * than Ultra. Call from the graphics-quality path (main.ts applyGraphics).
+   */
+  public applyGraphicsQuality(quality: GraphicsConfig): void {
+    const mist = clamp(Math.round(quality.mistParticles), 0, this.airflowCount);
+    this.airflowMesh.count = Math.max(24, mist);
+    this.rainMesh.count = Math.min(this.rainCount, Math.round(mist * 3.3));
+    this.snowMesh.count = Math.min(this.snowCount, Math.round(mist * 1.9));
   }
 
   private triggerForkedLightning(focusPos: THREE.Vector3, forwardDir: THREE.Vector3): void {

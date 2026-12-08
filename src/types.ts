@@ -11,6 +11,7 @@ export type AtmospherePresetId =
 export type WeatherPresetId =
   | 'clear'
   | 'ghibli_cumulus'
+  | 'overcast'
   | 'misty_valley'
   | 'rain_shower'
   | 'thunderstorm'

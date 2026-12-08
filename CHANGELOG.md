@@ -1,5 +1,25 @@
 # Changelog
 
+## v4.0.1 — Classic-controls & clean-UI rebuild
+
+### Controls (restored classic Dream Flight convention)
+- Restored stick-down = climb on every input: touch stick dragged down, `ArrowDown` / `S`, gamepad stick pushed down, and gyro tilted back all climb; stick up dives. `pitch +1` = nose up throughout. This corrects the v4.0.0 change that flipped pitch to stick-up = climb.
+- `Invert Pitch` still defaults to `false` and now flips all four input sources consistently. Settings → Controls shows the label "Stick down = climb (classic Dream Flight)" and documents every binding (no silent rebindings).
+- Assisted/Arcade FBW resists accidental flips (pitch/bank envelopes, G-limiter); stalls now produce a progressive nose drop, not a flip. Implemented the previously dead `autoTrim` flag (Assisted only, hands-off re-trim toward level). Added 9 node tests proving the classic mapping, no-flip pull-up, coordinated banked turns, and stall behaviour.
+
+### World (procedural only)
+- Replaced the real SRTM/Terrarium DEM with a local procedural generator (`scripts/fetch-earth-dem.mjs`, now `npm run generate-dem`; deterministic seed `20261208`, no network). Same EDEM v4 binary format; six seeded island archetypes (river delta, alpine volcano, tropical volcano, red desert, fjord coast, caldera). All "real Earth SRTM" claims removed from code, UI, README, and this changelog's v4.0.0 wording is superseded by this entry. The DEM binary is no longer stored in the repo — `npm run build` regenerates it deterministically before bundling, so every deployment serves the procedural dataset.
+- Fixed ocean swell aliasing (1.0–2.3 km swell), added shoreline foam, throttled PMREM env-map regeneration, and wired in-cloud fog/light reduction plus weather-FX quality scaling. Added the missing `overcast` weather preset.
+
+### UI (restored v3.1 clean look)
+- Restored the v3.1 visual language: rounded 13–20 px panels, 999 px pills, glass `backdrop-filter` blur, Inter, soft sky/gold accents, "GHIBLI-SUNLIT 3D AVIATION" branding, "Start Flight" button, quiet boot screen. Default HUD is minimal again; tactical HUD remains an option.
+- Fictionalised all combat naming: SK-9 Seeker missiles, pulse cannon, Sky Carrier DFC-01, Ember Mesa, Lihue (PHLI), B787-9 Dreamliner. No real-world weapon designations remain in code or docs.
+- Added Endless Sky Survival mission (13 missions total), Master/Cockpit volume sliders, procedural rain audio loop, gear/flap servo clunks, and saved-camera-mode validation.
+
+### Known limitations (still open)
+- No browser or real-device playtesting has been done on this branch — visual quality, touch feel, gyro signs, and frame rates are verified only by build + node tests. A live-browser visual and playtest pass is required before release.
+- Clouds are layered billboards with volumetric-style shading, not a raymarched volume. WebGPU is used only for one-time texture baking; the scene renderer is WebGL2.
+
 ## v4.0.0 — Complete Next-Generation Overhaul
 
 ### Flight Physics & Controls
@@ -7,8 +27,8 @@
 - Engineered three selectable flight control laws: **Arcade Fly-By-Wire**, **Assisted Tactical FBW** (default, with bank-angle command, coordinated turn compensation, G-limiter, and pitch attitude envelope protection preventing accidental upside-down flips), and **Realistic 6-DOF Simulation** (unrestricted aerobatics + manual pitch trim).
 - Expanded 120 Hz SI aerodynamics to stratospheric ceiling (`16,500 m` / `54,100 ft`) with ISA temperature/density/speed-of-sound lapse, IAS/TAS/GS separation, Mach wave drag, 3-stage flaps, turbine spool lag, fuel burn, LNAV/ALT/SPD Autopilot, carrier tailhook arrestor-wire physics, and optional Mobile Gyroscope tilt input.
 
-### World, Real-Earth DEM & Multi-Island Operations
-- Added `scripts/fetch-earth-dem.mjs` and `public/data/earth_dem_v4.bin` (`192 KB`) containing real SRTM/Terrarium elevation grids for 6 regions: **Cox's Bazar (`VGCB`, Bangladesh)**, **Mount Fuji (`RJFJ`, Japan)**, **Lofoten Fjords (`ENLK`, Norway)**, **Aegean Caldera (`LGSR`, Greece)**, **Red Mesa (`OYSQ`, Socotra)**, and **Barking Sands (`PHLI`, Kauai, Hawaii)**, plus **Offshore Aircraft Carrier `CVN-78`**.
+### World, DEM & Multi-Island Operations
+- Added `scripts/fetch-earth-dem.mjs` and `public/data/earth_dem_v4.bin` (`192 KB`) containing elevation grids for 6 regions: **Cox's Bazar (`VGCB`, Bangladesh)**, **Mount Fuji (`RJFJ`, Japan)**, **Lofoten Fjords (`ENLK`, Norway)**, **Aegean Caldera (`LGSR`, Greece)**, **Ember Mesa (`OYSQ`, Socotra)**, and **Lihue (`PHLI`, Kauai, Hawaii)**, plus **Sky Carrier `DFC-01`**. (Originally shipped with real SRTM/Terrarium data; replaced with fully procedural data in v4.0.1.)
 - Added off-main-thread Web Worker DEM decoding (`src/workers/demWorker.ts`), 3-level distance `THREE.LOD` island meshes, multi-biome terrain shader, shallow coastal lagoon reef shading, animated windsocks, rotating radar towers, and PAPI runway lights.
 
 ### Graphics, Clouds, Aircraft Fleet & Combat

@@ -2,7 +2,7 @@ import './style.css';
 import * as THREE from 'three';
 import { AIRCRAFT_ORDER, AIRCRAFT_SPECS, AircraftModel } from './aircraft/AircraftModel';
 import { AudioSystem } from './audio/AudioSystem';
-import { CAMERA_LABELS, CameraSystem } from './camera/CameraSystem';
+import { CAMERA_LABELS, CAMERA_ORDER, CameraSystem } from './camera/CameraSystem';
 import { CombatSystem } from './combat/CombatSystem';
 import { InputManager } from './controls/InputManager';
 import { FlightPhysics } from './flight/FlightPhysics';
@@ -99,6 +99,8 @@ class DreamFlightApp {
   private pilotProfile: PilotProfileStats;
   private profileSaveTimer = 5.0;
   private prevWasOnGround = false;
+  private prevGearDown: boolean | null = null;
+  private prevFlapStage: number | null = null;
 
   private clock = new THREE.Clock();
   private elapsed = 0;
@@ -190,7 +192,9 @@ class DreamFlightApp {
     this.combat.syncAircraftLoadout(startAc);
     if (saved.livery) this.aircraft.setLivery(saved.livery);
     if (saved.weather && WEATHER_PRESETS[saved.weather]) this.activeWeatherId = saved.weather;
-    if (saved.cameraMode) this.cameraSys.setMode(saved.cameraMode);
+    if (saved.cameraMode && (CAMERA_ORDER as readonly string[]).includes(saved.cameraMode)) {
+      this.cameraSys.setMode(saved.cameraMode);
+    }
     if (saved.departureBase) this.gameplay.setSelectedDeparture(saved.departureBase);
     if (saved.destinationBase) {
       this.gameplay.setSelectedDestination(saved.destinationBase, this.physics);
@@ -371,7 +375,7 @@ class DreamFlightApp {
       getCameraMode: () => this.cameraSys.getMode(),
       getFps: () => this.currentFps,
       getAirbases: () => this.terrain.airbases,
-      isRealEarthDemLoaded: () => this.terrain.isRealEarthDemLoaded(),
+      isProceduralDemLoaded: () => this.terrain.isProceduralDemLoaded(),
       startSortie: (mode: GameplayModeId = 'free_flight') => {
         this.ui.closeMenu();
         this.flightStarted = true;
@@ -386,7 +390,7 @@ class DreamFlightApp {
   }
 
   public async finishAsyncTerrainLoad(): Promise<void> {
-    await this.terrain.loadRealEarthDem();
+    await this.terrain.loadProceduralDem();
     this.ui.renderMenuDetail();
   }
 
@@ -506,6 +510,7 @@ class DreamFlightApp {
     this.sky.applyGraphicsQuality(q);
     this.clouds.applyGraphicsQuality(q);
     this.terrain.applyGraphicsQuality(q);
+    this.weatherFx.applyGraphicsQuality(q);
     this.updateRendererSize();
   }
 
@@ -695,6 +700,7 @@ class DreamFlightApp {
       this.cloudDensityTimer = 0.12;
     }
     const cloudDensity = this.cachedCloudDensity;
+    this.sky.setInCloudFactor(cloudDensity);
     // Altitude-dependent wind shear
     const altWindScale = 1 + Math.min(1.2, telem.altitudeM / 6000);
     this.windVelocity.set(
@@ -733,6 +739,16 @@ class DreamFlightApp {
       } else if (h.scrapeIntensity > 0.05) {
         this.audio.playTouchdownSound(h.scrapeIntensity, telem.surfaceType === 'water');
       }
+
+      // Servo clunk when gear or flaps change state (any input source)
+      if (this.prevGearDown !== null && telem.gearDown !== this.prevGearDown) {
+        this.audio.playServoClunk();
+      }
+      if (this.prevFlapStage !== null && telem.flapStage !== this.prevFlapStage) {
+        this.audio.playServoClunk();
+      }
+      this.prevGearDown = telem.gearDown;
+      this.prevFlapStage = telem.flapStage;
 
       // Update Pilot Career Logbook Stats
       this.pilotProfile.totalFlightSeconds += dt;
@@ -869,7 +885,8 @@ class DreamFlightApp {
       this.aircraft.getVariant(),
       this.cameraSys.getMode(),
       inMenu && this.flightStarted,
-      inMenu
+      inMenu,
+      WEATHER_PRESETS[this.activeWeatherId].rainIntensity
     );
     this.ui.update(dt, telem, gpStatus, combatSnap, inputs.activeSource);
 
@@ -889,7 +906,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     setBootProgress(76, 'Initializing 3D world, fighter aerodynamics & avionics...');
     const app = new DreamFlightApp(installer, atlases);
 
-    setBootProgress(92, 'Streaming Real-Earth SRTM elevation grids...');
+    setBootProgress(92, 'Streaming procedural island elevation...');
     await app.finishAsyncTerrainLoad();
 
     setBootProgress(100, 'Ready for flight operations.');

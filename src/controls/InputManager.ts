@@ -9,6 +9,132 @@ import { clamp } from '../utils/noise';
 
 const STORAGE_KEY = 'apex_sky_controller_v4';
 
+/**
+ * Classic Dream Flight pitch convention — applies to EVERY pitch input
+ * (touch stick, keyboard, gamepad, gyro) and is never flipped in FlightPhysics:
+ *   pitch input +1 = nose UP / climb, pitch input -1 = nose DOWN / dive.
+ *   Touch stick dragged DOWN = climb. ArrowDown / S = climb, ArrowUp / W = dive.
+ *   Gamepad stick pushed DOWN (axis +1) = climb, pushed UP (axis -1) = dive.
+ *   Gyro: device top tilted back TOWARD the player = climb, top AWAY = dive.
+ * invertPitch=true flips all of the above consistently (applied once in poll()).
+ */
+export const PITCH_CONTROL_LABEL = 'Stick down = climb (classic Dream Flight)';
+
+/** Machine-readable form of the convention above, for the settings UI to render. */
+export const CONTROL_CONVENTION = {
+  pitchLabel: PITCH_CONTROL_LABEL,
+  pitchPositiveMeans: 'climb',
+  pitchNegativeMeans: 'dive',
+  touchStickDown: 'climb',
+  touchStickUp: 'dive',
+  keyboardClimb: ['ArrowDown', 'KeyS'],
+  keyboardDive: ['ArrowUp', 'KeyW'],
+  gamepadStickDownAxisPlusOne: 'climb',
+  gamepadStickUpAxisMinusOne: 'dive',
+  gyroTopTowardPlayer: 'climb',
+  gyroTopAwayFromPlayer: 'dive',
+  invertPitchDefault: false,
+} as const;
+
+/** Degrees of gyro tilt that map to full (+/-1) pitch / roll deflection. */
+export const GYRO_PITCH_SCALE_DEG = 26;
+export const GYRO_ROLL_SCALE_DEG = 32;
+
+/**
+ * Pure keyboard -> pitch mapping (classic Dream Flight).
+ * ArrowDown / S = climb (+1); ArrowUp / W = dive (-1). Opposite keys cancel.
+ */
+export function mapKeyboardPitchFromCodes(codes: Iterable<string>): number {
+  let pitch = 0;
+  for (const code of codes) {
+    if (code === 'KeyS' || code === 'ArrowDown') pitch += 1;
+    else if (code === 'KeyW' || code === 'ArrowUp') pitch -= 1;
+  }
+  return clamp(pitch, -1, 1);
+}
+
+/** Pure touch-stick curve. Input is the UIManager stick deflection (-1..1, screen coords, down positive). */
+export function applyStickCurve(value: number, exponent = 1.22): number {
+  return Math.sign(value) * Math.pow(Math.abs(value), exponent);
+}
+
+/**
+ * Pure touch-stick -> pitch mapping. UIManager sets touchStickY = dy/maxRadius,
+ * so dragging the stick DOWN gives a positive value — and DOWN = climb (+pitch).
+ */
+export function mapTouchStickPitch(stickY: number): number {
+  return applyStickCurve(stickY);
+}
+
+/**
+ * Pure gamepad axis -> deflection mapping (deadzone, response curve, sensitivity).
+ * The raw axis value is used AS-IS: W3C axis 1 is +1 when the stick is pushed
+ * DOWN, so pushing down yields a positive (climb) pitch value. Never negate it.
+ */
+export function processGamepadAxisValue(
+  raw: number,
+  centerOffset = 0,
+  deadzone = 0.1,
+  sensitivity = 1.0
+): number {
+  const centered = raw - centerOffset;
+  const abs = Math.abs(centered);
+  if (abs <= deadzone) return 0;
+  const norm = (abs - deadzone) / Math.max(1 - deadzone, 0.05);
+  const curved = Math.pow(clamp(norm, 0, 1), 1.32) * sensitivity;
+  return clamp(Math.sign(centered) * curved, -1, 1);
+}
+
+/**
+ * Pure gyro tilt -> raw pitch/roll angles (degrees, before baseline subtraction).
+ *
+ * Derived from the W3C DeviceOrientation spec (MDN "Orientation and motion data
+ * explained"): beta is the front-to-back tilt about the device X axis — 0 flat,
+ * increasing toward 180 as the top tips forward TOWARD the user; gamma is the
+ * left-to-right tilt about the device Y axis. The pitch axis is the axis along
+ * the device's top edge, which is X in portrait and Y in landscape, and the
+ * sign flips with the direction the device was rotated into landscape:
+ *   portrait (0):            pitch = +beta,  roll = +gamma
+ *   landscape-primary (90):  pitch = +gamma, roll = -beta
+ *   upside-down (180):       pitch = -beta,  roll = -gamma
+ *   landscape-secondary (270): pitch = -gamma, roll = +beta
+ * Callers subtract the calibration baseline (captured when gyro is enabled)
+ * and divide by GYRO_PITCH_SCALE_DEG / GYRO_ROLL_SCALE_DEG.
+ */
+export function gyroTiltToPitchRoll(
+  beta: number,
+  gamma: number,
+  screenAngleDeg: number
+): { pitchRawDeg: number; rollRawDeg: number } {
+  const quarters = (((Math.round(screenAngleDeg / 90) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
+  switch (quarters) {
+    case 1:
+      return { pitchRawDeg: gamma, rollRawDeg: -beta };
+    case 2:
+      return { pitchRawDeg: -beta, rollRawDeg: -gamma };
+    case 3:
+      return { pitchRawDeg: -gamma, rollRawDeg: beta };
+    default:
+      return { pitchRawDeg: beta, rollRawDeg: gamma };
+  }
+}
+
+/** Screen-orientation angle in degrees (0/90/180/270). Falls back to aspect ratio. */
+function getScreenOrientationAngle(): number {
+  try {
+    const so = window.screen?.orientation;
+    if (so && typeof so.angle === 'number' && Number.isFinite(so.angle)) {
+      return so.angle;
+    }
+    const legacy = (window as unknown as { orientation?: unknown }).orientation;
+    if (typeof legacy === 'number' && Number.isFinite(legacy)) return legacy;
+  } catch {
+    // Ignore — fall through to the aspect-ratio guess below.
+  }
+  // No orientation API: assume landscape-primary (the usual game posture) when wide.
+  return window.innerWidth > window.innerHeight ? 90 : 0;
+}
+
 export const DEFAULT_CONTROLLER_MAPPING: ControllerMapping = {
   pitchAxis: 1,
   rollAxis: 0,
@@ -16,7 +142,7 @@ export const DEFAULT_CONTROLLER_MAPPING: ControllerMapping = {
   throttleUpBtn: 7,   // R2 / RT -> Throttle + Afterburner
   throttleDownBtn: 6, // L2 / LT -> Reduce Throttle / Brake
   fireMissileBtn: 5,  // R1 / RB -> Fire Guided Missile
-  fireCannonBtn: 2,   // Square / X -> 20mm Rotary Cannon
+  fireCannonBtn: 2,   // Square / X -> Pulse Cannon
   flareBtn: 1,        // Circle / B -> Countermeasure Flares
   afterburnerBtn: 10, // L3 -> Thruster Boost Hold
   cameraBtn: 4,       // L1 / LB -> Switch Camera
@@ -79,7 +205,9 @@ export class InputManager {
   private rightMouseFire = false;
   private gyroPitch = 0;
   private gyroRoll = 0;
-  private gyroBaselineBeta: number | null = null;
+  /** Calibration baselines (raw gyro degrees at enable time) — neutral = where the player holds the phone. */
+  private gyroBaselinePitchDeg: number | null = null;
+  private gyroBaselineRollDeg: number | null = null;
   private gyroBound = false;
   private oneShotActions = {
     fireMissile: false,
@@ -161,11 +289,20 @@ export class InputManager {
     }
   }
 
+  /** Exact label for the controls settings UI (rendered by the UI agent). */
+  public static readonly PITCH_LABEL = PITCH_CONTROL_LABEL;
+
   public resetControllerDefaults(): void {
     this.settings = {
       deadzone: 0.1,
       sensitivity: 1.0,
+      pitchSensitivity: 1.0,
+      rollSensitivity: 1.0,
+      yawSensitivity: 1.0,
       invertPitch: false,
+      invertRoll: false,
+      gyroEnabled: false,
+      touchLayoutScale: 1.0,
       vibrationEnabled: true,
       axisCenterOffsets: [0, 0, 0, 0],
       mapping: { ...DEFAULT_CONTROLLER_MAPPING },
@@ -484,7 +621,8 @@ export class InputManager {
       this.settings.gyroEnabled = false;
       this.gyroPitch = 0;
       this.gyroRoll = 0;
-      this.gyroBaselineBeta = null;
+      this.gyroBaselinePitchDeg = null;
+      this.gyroBaselineRollDeg = null;
       this.saveSettings();
       return false;
     }
@@ -503,20 +641,42 @@ export class InputManager {
       this.gyroBound = true;
       window.addEventListener('deviceorientation', (ev) => {
         if (!this.settings.gyroEnabled || ev.beta === null || ev.gamma === null) return;
-        const isLandscape = window.innerWidth > window.innerHeight;
-        const rawTiltRoll = isLandscape ? ev.beta : ev.gamma;
-        const rawTiltPitch = isLandscape ? -ev.gamma : ev.beta;
-        if (this.gyroBaselineBeta === null) {
-          this.gyroBaselineBeta = rawTiltPitch;
+        // Orientation-aware mapping (see gyroTiltToPitchRoll): in portrait the
+        // pitch axis is beta; in landscape it is gamma, with the sign set by
+        // which way the device was rotated. Baseline = the hold posture at
+        // enable time, so neutral stick is wherever the player holds the phone.
+        const { pitchRawDeg, rollRawDeg } = gyroTiltToPitchRoll(
+          ev.beta,
+          ev.gamma,
+          getScreenOrientationAngle()
+        );
+        if (this.gyroBaselinePitchDeg === null || this.gyroBaselineRollDeg === null) {
+          this.gyroBaselinePitchDeg = pitchRawDeg;
+          this.gyroBaselineRollDeg = rollRawDeg;
         }
-        this.gyroRoll = clamp(rawTiltRoll / 32, -1, 1);
-        this.gyroPitch = clamp((rawTiltPitch - this.gyroBaselineBeta) / 26, -1, 1);
+        this.gyroPitch = clamp(
+          (pitchRawDeg - this.gyroBaselinePitchDeg) / GYRO_PITCH_SCALE_DEG,
+          -1,
+          1
+        );
+        this.gyroRoll = clamp(
+          (rollRawDeg - this.gyroBaselineRollDeg) / GYRO_ROLL_SCALE_DEG,
+          -1,
+          1
+        );
       });
     }
-    this.gyroBaselineBeta = null;
+    this.gyroBaselinePitchDeg = null;
+    this.gyroBaselineRollDeg = null;
     this.settings.gyroEnabled = true;
     this.saveSettings();
     return true;
+  }
+
+  /** Re-capture the gyro neutral posture (call after the player re-holds the phone). */
+  public recalibrateGyro(): void {
+    this.gyroBaselinePitchDeg = null;
+    this.gyroBaselineRollDeg = null;
   }
 
   public notifyTouchUsed(): void {
@@ -525,13 +685,12 @@ export class InputManager {
   }
 
   private processAxis(raw: number, centerOffset = 0): number {
-    const centered = raw - centerOffset;
-    const dz = this.settings.deadzone;
-    const abs = Math.abs(centered);
-    if (abs <= dz) return 0;
-    const norm = (abs - dz) / Math.max(1 - dz, 0.05);
-    const curved = Math.pow(clamp(norm, 0, 1), 1.32) * this.settings.sensitivity;
-    return clamp(Math.sign(centered) * curved, -1, 1);
+    return processGamepadAxisValue(
+      raw,
+      centerOffset,
+      this.settings.deadzone,
+      this.settings.sensitivity
+    );
   }
 
   public poll(inMenu = false): ControlInputs {
@@ -560,9 +719,9 @@ export class InputManager {
       nextTab: false,
     };
 
-    // Keyboard flight stick: W / ArrowUp climbs (+1), S / ArrowDown dives (-1)!
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) pitch += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) pitch -= 1;
+    // Keyboard flight stick — classic Dream Flight, keys match the touch stick:
+    // ArrowDown / S = stick DOWN = climb (+1), ArrowUp / W = stick UP = dive (-1).
+    pitch += mapKeyboardPitchFromCodes(this.keys);
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) roll -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) roll += 1;
     if (this.keys.has('KeyQ')) yaw -= 1;
@@ -610,10 +769,12 @@ export class InputManager {
       }
     }
 
-    // Touch controls: dragging stick UP gives touchStickY < 0 => invert to +pitch (CLIMB)!
+    // Touch controls: UIManager sets touchStickY = dy/maxRadius (screen coords,
+    // DOWN positive), and classic Dream Flight says stick DOWN = climb (+pitch).
+    // No negation here — mapTouchStickPitch keeps the stick's own sign.
     if (Math.abs(this.touchStickX) > 0.01 || Math.abs(this.touchStickY) > 0.01) {
-      const curveX = Math.sign(this.touchStickX) * Math.pow(Math.abs(this.touchStickX), 1.22);
-      const curveY = Math.sign(-this.touchStickY) * Math.pow(Math.abs(this.touchStickY), 1.22);
+      const curveX = applyStickCurve(this.touchStickX);
+      const curveY = mapTouchStickPitch(this.touchStickY);
       roll += curveX * this.settings.sensitivity;
       pitch += curveY * this.settings.sensitivity;
       this.activeSource = 'touch';
@@ -663,8 +824,9 @@ export class InputManager {
         gp.axes[m.rollAxis] ?? 0,
         this.settings.axisCenterOffsets[m.rollAxis] || 0
       );
-      // Standard W3C gamepad axis 1 is -1 when pushed UP => negate so UP = +pitch (CLIMB)!
-      const gpPitchUp = -this.processAxis(
+      // Classic Dream Flight: W3C gamepad axis 1 is +1 when the stick is pushed
+      // DOWN, and stick DOWN = climb (+pitch). Use the raw axis — do NOT negate.
+      const gpPitch = this.processAxis(
         gp.axes[m.pitchAxis] ?? 0,
         this.settings.axisCenterOffsets[m.pitchAxis] || 0
       );
@@ -692,7 +854,7 @@ export class InputManager {
 
       if (
         Math.abs(gpRoll) > 0.02 ||
-        Math.abs(gpPitchUp) > 0.02 ||
+        Math.abs(gpPitch) > 0.02 ||
         Math.abs(gpYaw) > 0.02 ||
         r2Val > 0.05 ||
         l2Val > 0.05
@@ -720,10 +882,12 @@ export class InputManager {
         if (checkJustPressed(m.fireMissileBtn)) menuNav.nextTab = true;
 
         if (nowMs > this.stickNavCooldown) {
-          if (gpPitchUp > 0.58) {
+          // Menu nav is NOT flight pitch: stick UP moves the selection UP.
+          // Stick up = axis -1 = gpPitch negative.
+          if (gpPitch < -0.58) {
             menuNav.up = true;
             this.stickNavCooldown = nowMs + 210;
-          } else if (gpPitchUp < -0.58) {
+          } else if (gpPitch > 0.58) {
             menuNav.down = true;
             this.stickNavCooldown = nowMs + 210;
           } else if (gpRoll < -0.58) {
@@ -736,7 +900,7 @@ export class InputManager {
         }
       } else {
         roll += gpRoll;
-        pitch += gpPitchUp;
+        pitch += gpPitch;
         yaw += gpYaw;
         throttleDelta += (r2Val - l2Val) * 1.25;
 

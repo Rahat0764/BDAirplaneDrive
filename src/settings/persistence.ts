@@ -114,7 +114,7 @@ export function savePilotProfile(stats: PilotProfileStats): void {
     if (stats.maxAltitudeFt >= 25000) ach.add('Stratosphere Climber (25,000+ FT)');
     if (stats.successfulLandings >= 5) ach.add('Precision Aviator (5+ Landings)');
     if (stats.airportsVisited.length >= 5) ach.add('Archipelago Explorer (5+ Bases)');
-    if (stats.airportsVisited.includes('cvn78')) ach.add('Naval Tailhook (CVN-78 Trap)');
+    if (stats.airportsVisited.includes('cvn78')) ach.add('Naval Tailhook (DFC-01 Trap)');
     if (stats.totalAerialTargetsDestroyed >= 5) ach.add('Top Gun Ace (5+ Bogeys Splashed)');
     if (stats.missionsCompleted.length >= 6) ach.add('Squadron Commander (6+ Ops)');
     stats.achievements = Array.from(ach);

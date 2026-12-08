@@ -1,5 +1,7 @@
-// Background Web Worker for decoding and filtering Real-Earth SRTM/Terrarium DEM buffers
-// off the main thread so startup and progressive streaming stay stall-free.
+// Background Web Worker for decoding procedural EDEM v4 DEM buffers
+// (generated locally by scripts/fetch-earth-dem.mjs from seeded noise —
+// NOT surveyed real-world elevation data) off the main thread so startup
+// and progressive streaming stay stall-free.
 
 self.onmessage = (ev: MessageEvent<{ buffer: ArrayBuffer }>) => {
   try {

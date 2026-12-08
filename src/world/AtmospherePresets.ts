@@ -322,11 +322,28 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherConfig> = {
     turbulenceBoost: 0.65,
     sunDim: 0.46,
   },
+  overcast: {
+    id: 'overcast',
+    name: 'Overcast Stratus',
+    icon: 'cloud',
+    subtitle: 'Unbroken grey stratus deck, flat light and steady breeze',
+    cloudDensityMult: 1.35,
+    cloudDarken: 0.42,
+    fogMultiplier: 1.6,
+    rainIntensity: 0.0,
+    snowIntensity: 0.0,
+    lightningFrequency: 0.0,
+    petalIntensity: 0.0,
+    windStrength: 1.1,
+    turbulenceBoost: 0.18,
+    sunDim: 0.72,
+  },
 };
 
 export const WEATHER_ORDER: WeatherPresetId[] = [
   'ghibli_cumulus',
   'clear',
+  'overcast',
   'golden_breeze',
   'misty_valley',
   'arctic_squall',
@@ -540,7 +557,7 @@ export const GRAPHICS_PRESETS: Record<ResolvedGraphicsPresetId, GraphicsConfig> 
   },
   high: {
     id: 'high',
-    label: 'High · WebGPU/HDR Multi-Island',
+    label: 'High · HDR Multi-Island',
     maxDpr: 1.75,
     adaptiveResolution: true,
     hdrBloom: true,
@@ -558,7 +575,7 @@ export const GRAPHICS_PRESETS: Record<ResolvedGraphicsPresetId, GraphicsConfig> 
   },
   ultra: {
     id: 'ultra',
-    label: 'Ultra · Maximum WebGPU Fidelity',
+    label: 'Ultra · Maximum HDR Fidelity',
     maxDpr: 2.0,
     adaptiveResolution: true,
     hdrBloom: true,

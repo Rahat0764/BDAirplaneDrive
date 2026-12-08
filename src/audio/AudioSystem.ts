@@ -43,6 +43,9 @@ export class AudioSystem {
   private windFilter!: BiquadFilterNode;
   private tireRollGain!: GainNode;
 
+  // Procedural rain loop (filtered noise, driven by weather rain intensity)
+  private rainGain!: GainNode;
+
   // Music bus
   private musicMasterGain!: GainNode;
   private chordIndex = 0;
@@ -200,6 +203,21 @@ export class AudioSystem {
     this.windGain.connect(this.cockpitMuffleFilter);
     windSrc.start();
 
+    // 4b. Rain patter loop (silent until weather drives it)
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = this.noiseBuf;
+    rainSrc.loop = true;
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = 'bandpass';
+    rainFilter.frequency.value = 1400;
+    rainFilter.Q.value = 0.45;
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0;
+    rainSrc.connect(rainFilter);
+    rainFilter.connect(this.rainGain);
+    this.rainGain.connect(this.cockpitMuffleFilter);
+    rainSrc.start();
+
     // 5. Ground Wheel Tire Rolling Rumble
     const tireSrc = ctx.createBufferSource();
     tireSrc.buffer = this.noiseBuf;
@@ -260,7 +278,7 @@ export class AudioSystem {
     const now = ctx.currentTime;
     const vol = this.settings.combatVolume * (this.settings.masterVolume ?? 0.9);
 
-    // Punchy M61 Vulcan 20mm rotary cannon pulse
+    // Punchy pulse cannon burst
     const osc = ctx.createOscillator();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(165, now);
@@ -371,6 +389,37 @@ export class AudioSystem {
     osc.stop(now + 0.2);
   }
 
+  /** Short mechanical clunk for gear / flap movement. */
+  public playServoClunk(): void {
+    if (!this.ctx || !this.initialized || !this.settings.masterEnabled) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const vol = (this.settings.cockpitAlertsVolume ?? 0.6) * 0.5;
+    // Low thud + brief metallic click
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(70, now + 0.09);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.22 * vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.12);
+
+    const click = ctx.createOscillator();
+    click.type = 'square';
+    click.frequency.setValueAtTime(1250, now + 0.05);
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.05 * vol, now + 0.05);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    click.connect(cg);
+    cg.connect(ctx.destination);
+    click.start(now + 0.05);
+    click.stop(now + 0.1);
+  }
+
   public playUiChime(higher = false): void {
     if (!this.ctx || !this.initialized || !this.settings.masterEnabled) return;
     const ctx = this.ctx;
@@ -438,7 +487,8 @@ export class AudioSystem {
     variant: AircraftVariantId,
     cameraMode: CameraModeId,
     paused: boolean,
-    inMenu: boolean
+    inMenu: boolean,
+    rainIntensity = 0
   ): void {
     if (!this.ctx || !this.initialized) return;
     const now = this.ctx.currentTime;
@@ -447,6 +497,7 @@ export class AudioSystem {
     if (!this.settings.masterEnabled || paused) {
       this.engineMasterGain.gain.setTargetAtTime(0, now, 0.08);
       this.windGain.gain.setTargetAtTime(0, now, 0.08);
+      this.rainGain.gain.setTargetAtTime(0, now, 0.08);
       this.tireRollGain.gain.setTargetAtTime(0, now, 0.08);
       this.musicMasterGain.gain.setTargetAtTime(0, now, 0.12);
       return;
@@ -514,6 +565,13 @@ export class AudioSystem {
       this.settings.ambientVolume * master * (0.025 + speedNorm * 0.16 + gRush * 0.08) * menuAtten,
       now,
       0.1
+    );
+
+    // 2b. Rain patter, driven by the active weather preset
+    this.rainGain.gain.setTargetAtTime(
+      this.settings.ambientVolume * master * clamp(rainIntensity, 0, 1) * 0.14 * menuAtten,
+      now,
+      0.15
     );
 
     // 3. Ground Wheel Rolling Audio

@@ -106,9 +106,30 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 }
 `;
 
+/**
+ * One-time offline texture-atlas baker (cloud puff + terrain micro-normal).
+ *
+ * This is NOT a renderer: the game always renders with WebGL2. On devices with
+ * WebGPU it runs a single WGSL compute pass at boot to synthesise the two
+ * 256x256 atlases on the GPU; everywhere else (and on ANY failure or timeout)
+ * it falls back to an identical CPU synthesis. The WebGPU attempt is raced
+ * against a 4 s timeout so a hung adapter can never stall startup, and the
+ * device is destroyed after readback. Safe no-op fallback by construction.
+ */
 export class WebGPUAccelerator {
   public static async initializeAndBakeAtlases(): Promise<GPUGeneratedAtlases> {
     const size = 256;
+    const gpuAttempt = WebGPUAccelerator.tryWebGPUCompute(size);
+    // Never let a slow/hung WebGPU adapter stall boot: fall back after 4 s.
+    const timeout = new Promise<null>((resolve) =>
+      window.setTimeout(() => resolve(null), 4000)
+    );
+    const result = await Promise.race([gpuAttempt, timeout]);
+    if (result) return result;
+    return WebGPUAccelerator.buildFallbackAtlases(size);
+  }
+
+  private static async tryWebGPUCompute(size: number): Promise<GPUGeneratedAtlases | null> {
     const nav = navigator as unknown as {
       gpu?: {
         requestAdapter: (opts?: { powerPreference?: string }) => Promise<{
@@ -117,84 +138,90 @@ export class WebGPUAccelerator {
       };
     };
 
-    if (nav.gpu && typeof nav.gpu.requestAdapter === 'function') {
+    if (!nav.gpu || typeof nav.gpu.requestAdapter !== 'function') return null;
+    try {
+      const adapter = await nav.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (!adapter) return null;
+      const device = await adapter.requestDevice();
       try {
-        const adapter = await nav.gpu.requestAdapter({ powerPreference: 'high-performance' });
-        if (adapter) {
-          const device = await adapter.requestDevice();
-          const byteLen = size * size * 4;
-          // GPUBufferUsage: STORAGE = 0x0080, COPY_SRC = 0x0004, COPY_DST = 0x0008, MAP_READ = 0x0001
-          const STORAGE_SRC = 0x0080 | 0x0004;
-          const READ_DST = 0x0001 | 0x0008;
+        const byteLen = size * size * 4;
+        // GPUBufferUsage: STORAGE = 0x0080, COPY_SRC = 0x0004, COPY_DST = 0x0008, MAP_READ = 0x0001
+        const STORAGE_SRC = 0x0080 | 0x0004;
+        const READ_DST = 0x0001 | 0x0008;
 
-          const cloudBuf = device.createBuffer({ size: byteLen, usage: STORAGE_SRC });
-          const normBuf = device.createBuffer({ size: byteLen, usage: STORAGE_SRC });
-          const cloudRead = device.createBuffer({ size: byteLen, usage: READ_DST });
-          const normRead = device.createBuffer({ size: byteLen, usage: READ_DST });
+        const cloudBuf = device.createBuffer({ size: byteLen, usage: STORAGE_SRC });
+        const normBuf = device.createBuffer({ size: byteLen, usage: STORAGE_SRC });
+        const cloudRead = device.createBuffer({ size: byteLen, usage: READ_DST });
+        const normRead = device.createBuffer({ size: byteLen, usage: READ_DST });
 
-          const module = device.createShaderModule({ code: WGSL_ATLAS_COMPUTE });
-          const pipeline = device.createComputePipeline({
-            layout: 'auto',
-            compute: { module, entryPoint: 'main' },
-          });
+        const module = device.createShaderModule({ code: WGSL_ATLAS_COMPUTE });
+        const pipeline = device.createComputePipeline({
+          layout: 'auto',
+          compute: { module, entryPoint: 'main' },
+        });
 
-          const bindGroup = device.createBindGroup({
-            layout: pipeline.getBindGroupLayout(0),
-            entries: [
-              { binding: 0, resource: { buffer: cloudBuf } },
-              { binding: 1, resource: { buffer: normBuf } },
-            ],
-          });
+        const bindGroup = device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: cloudBuf } },
+            { binding: 1, resource: { buffer: normBuf } },
+          ],
+        });
 
-          const encoder = device.createCommandEncoder();
-          const pass = encoder.beginComputePass();
-          pass.setPipeline(pipeline);
-          pass.setBindGroup(0, bindGroup);
-          pass.dispatchWorkgroups(size / 8, size / 8, 1);
-          pass.end();
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bindGroup);
+        pass.dispatchWorkgroups(size / 8, size / 8, 1);
+        pass.end();
 
-          encoder.copyBufferToBuffer(cloudBuf, 0, cloudRead, 0, byteLen);
-          encoder.copyBufferToBuffer(normBuf, 0, normRead, 0, byteLen);
-          device.queue.submit([encoder.finish()]);
+        encoder.copyBufferToBuffer(cloudBuf, 0, cloudRead, 0, byteLen);
+        encoder.copyBufferToBuffer(normBuf, 0, normRead, 0, byteLen);
+        device.queue.submit([encoder.finish()]);
 
-          await Promise.all([cloudRead.mapAsync(0x0001), normRead.mapAsync(0x0001)]);
-          const cloudBytes = new Uint8Array(cloudRead.getMappedRange().slice(0));
-          const normBytes = new Uint8Array(normRead.getMappedRange().slice(0));
-          cloudRead.unmap();
-          normRead.unmap();
-          cloudBuf.destroy();
-          normBuf.destroy();
-          cloudRead.destroy();
-          normRead.destroy();
+        await Promise.all([cloudRead.mapAsync(0x0001), normRead.mapAsync(0x0001)]);
+        const cloudBytes = new Uint8Array(cloudRead.getMappedRange().slice(0));
+        const normBytes = new Uint8Array(normRead.getMappedRange().slice(0));
+        cloudRead.unmap();
+        normRead.unmap();
+        cloudBuf.destroy();
+        normBuf.destroy();
+        cloudRead.destroy();
+        normRead.destroy();
 
-          const cloudTex = new THREE.DataTexture(cloudBytes, size, size, THREE.RGBAFormat);
-          cloudTex.magFilter = THREE.LinearFilter;
-          cloudTex.minFilter = THREE.LinearMipmapLinearFilter;
-          cloudTex.generateMipmaps = true;
-          cloudTex.needsUpdate = true;
+        const cloudTex = new THREE.DataTexture(cloudBytes, size, size, THREE.RGBAFormat);
+        cloudTex.magFilter = THREE.LinearFilter;
+        cloudTex.minFilter = THREE.LinearMipmapLinearFilter;
+        cloudTex.generateMipmaps = true;
+        cloudTex.needsUpdate = true;
 
-          const normTex = new THREE.DataTexture(normBytes, size, size, THREE.RGBAFormat);
-          normTex.wrapS = THREE.RepeatWrapping;
-          normTex.wrapT = THREE.RepeatWrapping;
-          normTex.repeat.set(48, 48);
-          normTex.magFilter = THREE.LinearFilter;
-          normTex.minFilter = THREE.LinearMipmapLinearFilter;
-          normTex.generateMipmaps = true;
-          normTex.needsUpdate = true;
+        const normTex = new THREE.DataTexture(normBytes, size, size, THREE.RGBAFormat);
+        normTex.wrapS = THREE.RepeatWrapping;
+        normTex.wrapT = THREE.RepeatWrapping;
+        normTex.repeat.set(48, 48);
+        normTex.magFilter = THREE.LinearFilter;
+        normTex.minFilter = THREE.LinearMipmapLinearFilter;
+        normTex.generateMipmaps = true;
+        normTex.needsUpdate = true;
 
-          return {
-            backendLabel: 'WebGPU WGSL Compute + WebGL2 HDR',
-            webgpuActive: true,
-            cloudPuffTexture: cloudTex,
-            microNormalTexture: normTex,
-          };
+        return {
+          backendLabel: 'WebGPU WGSL Compute + WebGL2 HDR',
+          webgpuActive: true,
+          cloudPuffTexture: cloudTex,
+          microNormalTexture: normTex,
+        };
+      } finally {
+        // Atlases are baked and read back; release the device immediately.
+        try {
+          device.destroy();
+        } catch {
+          // Ignore — device teardown failure must not break the fallback.
         }
-      } catch {
-        // Fallback smoothly to WebGL2 HDR CPU synthesis below
       }
+    } catch {
+      // Any WebGPU failure falls back to CPU synthesis below.
+      return null;
     }
-
-    return WebGPUAccelerator.buildFallbackAtlases(size);
   }
 
   private static buildFallbackAtlases(size: number): GPUGeneratedAtlases {
