@@ -1,11 +1,11 @@
 {
-  "name": "DREAM FLIGHT — 3D Aviation",
+  "name": "DREAM FLIGHT — 3D Flight Simulator",
   "short_name": "Dream Flight",
   "start_url": "/",
   "scope": "/",
   "display": "fullscreen",
   "orientation": "landscape",
-  "background_color": "#091c3d",
-  "theme_color": "#0d254c",
-  "description": "Peaceful Ghibli-sunlit 3D aviation with dynamic real-time sky, open sea physics, and offline local play."
+  "background_color": "#060c15",
+  "theme_color": "#070e18",
+  "description": "Next-generation browser 3D flight simulator and aerial action across 6 real-Earth DEM islands."
 }

@@ -1,23 +1,239 @@
 import * as THREE from 'three';
+import { CombatSystem } from '../combat/CombatSystem';
 import { FlightPhysics, SpawnPreset } from '../flight/FlightPhysics';
-import { FlightTelemetry, GameplayModeId } from '../types';
-import { AirportInfo } from '../world/TerrainSystem';
+import {
+  AircraftVariantId,
+  CombatHudSnapshot,
+  FlightTelemetry,
+  GameplayModeId,
+  IslandId,
+  WeatherPresetId,
+} from '../types';
+import { ISLAND_AIRBASES, TerrainSystem } from '../world/TerrainSystem';
 
-export interface ScenicWaypoint {
-  name: string;
-  subtitle: string;
-  position: THREE.Vector3;
-  radius: number;
+export type MissionCategory = 'training' | 'civil' | 'special' | 'combat';
+
+export interface MissionDef {
+  id: string;
+  category: MissionCategory;
+  difficulty: 'Cadet' | 'Veteran' | 'Ace';
+  title: string;
+  briefing: string;
+  objective: string;
+  recommendedAircraft: AircraftVariantId;
+  weather: WeatherPresetId;
+  departureBase: IslandId;
+  destinationBase?: IslandId;
+  airborneStart?: boolean;
+  kind:
+    | 'takeoff'
+    | 'landing'
+    | 'stall_recovery'
+    | 'ferry_land'
+    | 'engine_out_glide'
+    | 'rescue_skim'
+    | 'mach_sprint'
+    | 'combat_kills'
+    | 'combat_then_carrier';
+  targetKills?: number;
+  combatScenario?: 'air_intercept' | 'canyon_sead' | 'ace_furball';
+  timeLimitSec?: number;
 }
+
+export const MISSIONS: MissionDef[] = [
+  {
+    id: 'tr_takeoff',
+    category: 'training',
+    difficulty: 'Cadet',
+    title: "Primary Takeoff · Cox's Bazar",
+    briefing:
+      "Line up on Runway 36 at Cox's Bazar Air Force Base (VGCB). Advance throttle smoothly, rotate above 125 kts, retract landing gear, and climb above 1,800 ft.",
+    objective: 'Take off from VGCB Runway 36, retract gear & climb above 1,800 ft',
+    recommendedAircraft: 'viper',
+    weather: 'ghibli_cumulus',
+    departureBase: 'vgcb',
+    kind: 'takeoff',
+  },
+  {
+    id: 'tr_landing',
+    category: 'training',
+    difficulty: 'Cadet',
+    title: 'Precision Final Approach',
+    briefing:
+      'Established 2.8 km south of VGCB Runway 36. Deploy approach flaps, verify gear down, maintain 130–145 kts, and touch down softly (< 400 fpm).',
+    objective: 'Touch down smoothly on VGCB Runway 36 (< 400 fpm) and slow below 35 kts',
+    recommendedAircraft: 'viper',
+    weather: 'clear',
+    departureBase: 'vgcb',
+    destinationBase: 'vgcb',
+    airborneStart: true,
+    kind: 'landing',
+  },
+  {
+    id: 'tr_energy',
+    category: 'training',
+    difficulty: 'Veteran',
+    title: 'High-Altitude Climb & Supersonic Run',
+    briefing:
+      'Engage afterburner thruster, climb through the multi-layer cumulus deck above 9,500 ft, and accelerate past Mach 1.05.',
+    objective: 'Reach 9,500 ft altitude and break Mach 1.05',
+    recommendedAircraft: 'raptor',
+    weather: 'ghibli_cumulus',
+    departureBase: 'vgcb',
+    airborneStart: true,
+    kind: 'stall_recovery',
+  },
+  {
+    id: 'civ_fuji_charter',
+    category: 'civil',
+    difficulty: 'Veteran',
+    title: 'Bengal–Fuji Commercial Charter',
+    briefing:
+      'Command a B737-900 Dreamliner passenger flight from Bangladesh (VGCB) across the northeast sea to Suruga Mount Fuji Airbase (RJFJ, Japan).',
+    objective: 'Depart VGCB, navigate NE to Japan & land safely on RJFJ Runway 09',
+    recommendedAircraft: 'airliner',
+    weather: 'ghibli_cumulus',
+    departureBase: 'vgcb',
+    destinationBase: 'rjfj',
+    kind: 'ferry_land',
+  },
+  {
+    id: 'civ_aegean_vip',
+    category: 'civil',
+    difficulty: 'Cadet',
+    title: 'Aegean Caldera VIP Executive Hop',
+    briefing:
+      'Fly the Citation XLS business jet across the western sea and execute a scenic coastal landing at Santorini/Crete Airbase (LGSR).',
+    objective: 'Fly west across the sea and land on LGSR Runway 34 (Greece)',
+    recommendedAircraft: 'bizjet',
+    weather: 'golden_breeze',
+    departureBase: 'vgcb',
+    destinationBase: 'lgsr',
+    airborneStart: true,
+    kind: 'ferry_land',
+  },
+  {
+    id: 'civ_nordic_squall',
+    category: 'civil',
+    difficulty: 'Ace',
+    title: 'Arctic Fjord Snow-Squall Arrival',
+    briefing:
+      'Navigate north-northwest into Norwegian airspace during a sub-arctic snow squall and land at Lofoten Fjord Airbase (ENLK).',
+    objective: 'Navigate into the Arctic Fjord sector and land at ENLK (Norway)',
+    recommendedAircraft: 'cloudrunner',
+    weather: 'arctic_squall',
+    departureBase: 'vgcb',
+    destinationBase: 'enlk',
+    airborneStart: true,
+    kind: 'ferry_land',
+  },
+  {
+    id: 'spc_flameout',
+    category: 'special',
+    difficulty: 'Ace',
+    title: 'Mayday: Dual-Engine Flameout Glide',
+    briefing:
+      'Both engines have flamed out at 5,800 ft! Manage your glide speed (~145 kts), lower gear on short final, and make an emergency dead-stick landing on VGCB Runway 36.',
+    objective: 'Glide without engine thrust and land safely on VGCB Runway 36',
+    recommendedAircraft: 'bizjet',
+    weather: 'misty_valley',
+    departureBase: 'vgcb',
+    destinationBase: 'vgcb',
+    airborneStart: true,
+    kind: 'engine_out_glide',
+  },
+  {
+    id: 'spc_rescue',
+    category: 'special',
+    difficulty: 'Veteran',
+    title: 'Kauai Storm Search & Rescue',
+    briefing:
+      'A vessel is stranded off Kauai (PHLI) during a Pacific thunderstorm! Fly below 260 ft over the coastal distress beacon, then land at Barking Sands (PHLI).',
+    objective: 'Low-pass the Kauai distress zone (< 260 ft AGL), then land at PHLI',
+    recommendedAircraft: 'skyhawk',
+    weather: 'thunderstorm',
+    departureBase: 'phli',
+    destinationBase: 'phli',
+    airborneStart: true,
+    kind: 'rescue_skim',
+  },
+  {
+    id: 'spc_mach_race',
+    category: 'special',
+    difficulty: 'Ace',
+    title: 'Supersonic Archipelago Mach Sprint',
+    briefing:
+      'Full afterburners! Blast past Carrier CVN-78 and reach Mount Fuji Airspace (RJFJ) in under 95 seconds!',
+    objective: 'Overfly CVN-78 and reach RJFJ airspace within 95 seconds',
+    recommendedAircraft: 'felon',
+    weather: 'clear',
+    departureBase: 'vgcb',
+    destinationBase: 'rjfj',
+    airborneStart: true,
+    kind: 'mach_sprint',
+    timeLimitSec: 95,
+  },
+  {
+    id: 'cmb_bengal_shield',
+    category: 'combat',
+    difficulty: 'Cadet',
+    title: 'Operation Bengal Shield · Air Intercept',
+    briefing:
+      "Three hostile fighters and recon drones have entered Cox's Bazar coastal airspace. Lock on with guided missiles (F / MSL) or 20mm rotary cannon (Space / GUN) and splash all 3 bogeys!",
+    objective: 'Intercept and destroy all 3 hostile aircraft off VGCB coast',
+    recommendedAircraft: 'viper',
+    weather: 'ghibli_cumulus',
+    departureBase: 'vgcb',
+    airborneStart: true,
+    kind: 'combat_kills',
+    targetKills: 3,
+    combatScenario: 'air_intercept',
+  },
+  {
+    id: 'cmb_red_canyon',
+    category: 'combat',
+    difficulty: 'Veteran',
+    title: 'Operation Red Mesa · Canyon Radar Strike',
+    briefing:
+      'Strike 4 hostile Radar & SAM installations fortified across Red Mesa Island (OYSQ). Use lock-on missiles and terrain masking through the crimson canyons!',
+    objective: 'Destroy all 4 Radar & SAM installations on Red Mesa Island (OYSQ)',
+    recommendedAircraft: 'raptor',
+    weather: 'desert_thermal',
+    departureBase: 'oysq',
+    airborneStart: true,
+    kind: 'combat_kills',
+    targetKills: 4,
+    combatScenario: 'canyon_sead',
+  },
+  {
+    id: 'cmb_apex_sky',
+    category: 'combat',
+    difficulty: 'Ace',
+    title: 'Operation Apex Sky · Ace Furball & Carrier Trap',
+    briefing:
+      'Engage 4 elite Crimson Ace interceptors over the central bay, pop flares (X) against incoming missiles, then execute an arrested carrier deck landing on USS Ford (CVN-78)!',
+    objective: 'Splash all 4 Crimson Aces, then trap on Aircraft Carrier CVN-78',
+    recommendedAircraft: 'raptor',
+    weather: 'ghibli_cumulus',
+    departureBase: 'cvn78',
+    destinationBase: 'cvn78',
+    airborneStart: true,
+    kind: 'combat_then_carrier',
+    targetKills: 4,
+    combatScenario: 'ace_furball',
+  },
+];
 
 export interface GameplayStatus {
   mode: GameplayModeId;
   bannerTitle: string | null;
   bannerSubtitle: string | null;
-  waypointIndex: number;
-  waypointTotal: number;
-  waypointName: string;
-  waypointDistanceM: number;
+  navWaypointName: string;
+  navWaypointIcao: string;
+  navWaypointPos: THREE.Vector3 | null;
+  navDistanceM: number;
+  navBearingDeg: number;
+  navEtaSec: number | null;
   landingSummary: string | null;
   missionId?: string;
   missionTitle?: string;
@@ -25,27 +241,9 @@ export interface GameplayStatus {
   missionIndex?: number;
   missionTotal?: number;
   missionCompleted?: boolean;
-}
-
-export interface MissionDef {
-  id: string; title: string; objective: string;
-  kind: 'takeoff' | 'waypoint' | 'skim' | 'landing' | 'circuit';
-  waypointIndex?: number; // index into scenic waypoints
-}
-export const MISSIONS: MissionDef[] = [
-  { id: 'first_takeoff', title: 'First Takeoff', objective: 'Take off from Runway 36 and climb above 120 m AGL', kind: 'takeoff' },
-  { id: 'ring_climb', title: 'Climb Through the Ring', objective: 'Fly through the Grand Cloud Canyon ring', kind: 'waypoint', waypointIndex: 0 },
-  { id: 'valley_cruise', title: 'Valley Cruise', objective: 'Reach the Emerald Patchwork Valley waypoint', kind: 'waypoint', waypointIndex: 1 },
-  { id: 'lake_skim', title: 'Lake Skim', objective: 'Skim low over Sapphire Mirror Lake (under 25 m above water)', kind: 'skim', waypointIndex: 3 },
-  { id: 'ocean_tour', title: 'Ocean Tour', objective: 'Reach the Azure Island Bay over the open ocean', kind: 'waypoint', waypointIndex: 4 },
-  { id: 'full_circuit', title: 'Full Circuit Landing', objective: 'Take off, fly the valley circuit and land smoothly on Runway 36 (<350 fpm)', kind: 'circuit', waypointIndex: 6 },
-];
-const MISSION_PROGRESS_KEY = 'dream_flight_missions_v1';
-export function loadMissionProgress(): number {
-  try { return Number(localStorage.getItem(MISSION_PROGRESS_KEY) || 0) || 0; } catch { return 0; }
-}
-export function saveMissionProgress(n: number): void {
-  try { if (n > loadMissionProgress()) localStorage.setItem(MISSION_PROGRESS_KEY, String(n)); } catch {}
+  missionFailed?: boolean;
+  missionScore?: number;
+  missionTimerSec?: number;
 }
 
 export const GAMEPLAY_MODE_INFO: Record<
@@ -53,24 +251,24 @@ export const GAMEPLAY_MODE_INFO: Record<
   { title: string; subtitle: string }
 > = {
   free_flight: {
-    title: 'Free Flight',
-    subtitle: 'Fly peacefully anywhere between towering cloud canyons, green valleys, mountains & ocean',
-  },
-  scenic_journey: {
-    title: 'Scenic Journey',
-    subtitle: 'Follow glowing sky ribbons through 7 breathtaking cloud, valley, lake & coastal vistas',
-  },
-  cloud_exploration: {
-    title: 'Cloud Exploration',
-    subtitle: 'Soar high among colossal cumulus cathedrals, sunlit vapor arches & misty cloud caverns',
-  },
-  landing_challenge: {
-    title: 'Landing Approach',
-    subtitle: 'Line up on scenic final approach to Dream Valley Runway 36 facing the Grand Cloud Canyon',
+    title: 'Free Flight & Archipelago',
+    subtitle: 'Depart from any of the 6 real-Earth islands or Carrier CVN-78 and fly anywhere',
   },
   missions: {
-    title: 'Missions',
-    subtitle: '6-mission campaign: first takeoff, rings, valley cruise, lake skim, ocean tour & a full circuit landing',
+    title: 'Campaign & Operations',
+    subtitle: '12 missions: Flight Training, B737 Airline Routes, Emergency Rescues & Fighter Combat',
+  },
+  combat_patrol: {
+    title: 'Fighter Air Superiority',
+    subtitle: 'Immediate supersonic dogfight & missile patrol across island sectors',
+  },
+  scenic_journey: {
+    title: 'Archipelago Tour',
+    subtitle: 'Guided multi-island navigation route across all 6 country biomes',
+  },
+  landing_challenge: {
+    title: 'Precision Approach & Carrier Trap',
+    subtitle: 'Final approach landing evaluation on island runways or Carrier CVN-78',
   },
 };
 
@@ -78,228 +276,264 @@ export class GameplayManager {
   public readonly group = new THREE.Group();
   private mode: GameplayModeId = 'free_flight';
 
-  private waypoints: ScenicWaypoint[] = [];
-  private activeWpIndex = 0;
-  private ringGroup = new THREE.Group();
-  private ringMat: THREE.MeshBasicMaterial;
-  private approachRingsGroup = new THREE.Group();
+  private selectedDepartureId: IslandId = 'vgcb';
+  private selectedDestinationId: IslandId = 'rjfj';
+  private freeFlightAirborneStart = false;
 
+  private activeMissionIdx = 0;
+  private missionStage = 0;
+  private missionDone = false;
+  private missionFailed = false;
+  private missionTimer = 0;
+  private missionScore = 0;
+
+  private navTargetPos: THREE.Vector3 | null = null;
+  private navTargetLabel = 'RJFJ · Mount Fuji';
+  private navTargetIcao = 'RJFJ';
+  private scenicIslandCursor = 1;
+
+  private navBeaconGroup = new THREE.Group();
   private bannerTitle: string | null = null;
   private bannerSubtitle: string | null = null;
   private bannerTimer = 0;
 
-  private landingEvaluated = false;
   private landingSummary: string | null = null;
   private prevOnGround = false;
   private lastAirborneVsFpm = 0;
-  private missionIndex = 0;
-  private missionStage = 0; // circuit: 0 needs takeoff, 1 needs waypoint, 2 needs landing
-  private missionDone = false;
-  private missionWasAirborne = false;
 
   constructor(scene: THREE.Scene) {
-    this.ringMat = new THREE.MeshBasicMaterial({
-      color: 0xffe599,
-      transparent: true,
-      opacity: 0.72,
-      side: THREE.DoubleSide,
-    });
-
-    const outerTorus = new THREE.Mesh(new THREE.TorusGeometry(42, 1.35, 12, 48), this.ringMat);
-    const innerTorus = new THREE.Mesh(
-      new THREE.TorusGeometry(34, 0.55, 8, 40),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45 })
+    // Clean collimated 3D tactical waypoint marker ring (visible when approaching nav target)
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(45, 1.4, 10, 42),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+      })
     );
-    this.ringGroup.add(outerTorus, innerTorus);
-    this.ringGroup.visible = false;
-    this.group.add(this.ringGroup);
-
-    // Build gentle glide-slope guide gates for Landing Approach mode
-    const gateMat = new THREE.MeshBasicMaterial({
-      color: 0x7dd3fc,
-      transparent: true,
-      opacity: 0.52,
-    });
-    for (let i = 0; i < 4; i++) {
-      const gate = new THREE.Mesh(new THREE.TorusGeometry(20, 0.65, 8, 36), gateMat);
-      const distFromThreshold = 340 + i * 380;
-      const z = 2060 + distFromThreshold;
-      const y = 28 + Math.tan(THREE.MathUtils.degToRad(3.2)) * distFromThreshold + 12;
-      gate.position.set(0, y, z);
-      this.approachRingsGroup.add(gate);
-    }
-    this.approachRingsGroup.visible = false;
-    this.group.add(this.approachRingsGroup);
-
-    this.initScenicWaypoints();
+    this.navBeaconGroup.add(ring);
+    this.navBeaconGroup.visible = false;
+    this.group.add(this.navBeaconGroup);
     scene.add(this.group);
-  }
-
-  private initScenicWaypoints(): void {
-    this.waypoints = [
-      {
-        name: 'Grand Cloud Canyon',
-        subtitle: 'Glide between twin towering cumulus walls beneath the luminous moon',
-        position: new THREE.Vector3(0, 520, -450),
-        radius: 130,
-      },
-      {
-        name: 'Emerald Patchwork Valley',
-        subtitle: 'Sunlit farmlands and winding country lanes far below',
-        position: new THREE.Vector3(-90, 440, -1850),
-        radius: 135,
-      },
-      {
-        name: 'Cloud Cathedral Arch',
-        subtitle: 'Skim the silver-lined crown of a giant western cloud tower',
-        position: new THREE.Vector3(-390, 680, -3250),
-        radius: 145,
-      },
-      {
-        name: 'Sapphire Mirror Lake',
-        subtitle: 'Descend gently over the calm alpine valley lake',
-        position: new THREE.Vector3(-220, 340, -4750),
-        radius: 145,
-      },
-      {
-        name: 'Azure Island Bay',
-        subtitle: 'Bank out toward the sparkling coastline and island archipelago',
-        position: new THREE.Vector3(-2450, 410, -5300),
-        radius: 165,
-      },
-      {
-        name: 'High Cumulus Overlook',
-        subtitle: 'Climb into crisp sky air looking back across the mountain peaks',
-        position: new THREE.Vector3(-950, 640, -2400),
-        radius: 160,
-      },
-      {
-        name: 'Dream Valley Overflight',
-        subtitle: 'Return gracefully above Dream Valley Airfield',
-        position: new THREE.Vector3(0, 290, 1200),
-        radius: 150,
-      },
-    ];
   }
 
   public getMode(): GameplayModeId {
     return this.mode;
   }
 
+  public getSelectedDeparture(): IslandId {
+    return this.selectedDepartureId;
+  }
+
+  public setSelectedDeparture(id: IslandId): void {
+    this.selectedDepartureId = id;
+  }
+
+  public getSelectedDestination(): IslandId {
+    return this.selectedDestinationId;
+  }
+
+  public setSelectedDestination(id: IslandId, physics?: FlightPhysics): void {
+    this.selectedDestinationId = id;
+    const ab = ISLAND_AIRBASES.find((a) => a.id === id) || ISLAND_AIRBASES[1];
+    this.navTargetPos = ab.runwayCenter.clone();
+    this.navTargetLabel = `${ab.icao} · ${ab.name}`;
+    this.navTargetIcao = ab.icao;
+    physics?.setNavTarget(this.navTargetPos);
+  }
+
+  public setFreeFlightAirborneStart(airborne: boolean): void {
+    this.freeFlightAirborneStart = airborne;
+  }
+
+  public isFreeFlightAirborneStart(): boolean {
+    return this.freeFlightAirborneStart;
+  }
+
+  public getActiveMissionIndex(): number {
+    return this.activeMissionIdx;
+  }
+
+  public setActiveMissionIndex(idx: number): void {
+    this.activeMissionIdx = Math.max(0, Math.min(MISSIONS.length - 1, idx));
+  }
+
   public startMode(
     mode: GameplayModeId,
     physics: FlightPhysics,
-    onChime?: () => void,
-    specialSpawn: 'none' | 'runway' | 'highway' = 'none'
+    terrain: TerrainSystem,
+    combat: CombatSystem,
+    onApplyMissionPreset?: (aircraft: AircraftVariantId, weather: WeatherPresetId) => void,
+    onChime?: () => void
   ): void {
     this.mode = mode;
-    this.missionIndex = Math.min(loadMissionProgress(), MISSIONS.length - 1);
-    this.missionStage = 0; this.missionDone = false; this.missionWasAirborne = false;
-    this.landingEvaluated = false;
+    this.missionStage = 0;
+    this.missionDone = false;
+    this.missionFailed = false;
+    this.missionTimer = 0;
+    this.missionScore = 0;
     this.landingSummary = null;
-    this.prevOnGround = specialSpawn === 'runway';
-    this.activeWpIndex = 0;
+    this.navBeaconGroup.visible = false;
 
-    this.ringGroup.visible = mode === 'scenic_journey' || mode === 'missions';
-    this.approachRingsGroup.visible = mode === 'landing_challenge' && specialSpawn !== 'highway';
+    combat.spawnDefaultWorldTrafficAndPatrols();
 
     let spawn: SpawnPreset;
 
-    if (specialSpawn === 'runway') {
-      spawn = {
-        position: new THREE.Vector3(0, 29.18, 2020),
-        headingDeg: 0,
-        pitchDeg: 0,
-        airspeedKts: 0,
-        throttle: 0.0,
-        gearDown: true,
-        onGround: true,
-      };
-      this.showBanner('Runway 36 Cleared for Takeoff', 'Advance throttle smoothly and lift off into the Cloud Canyon');
-    } else if (specialSpawn === 'highway') {
-      // Positioned on scenic approach aligned with the straightest valley stretch of the Landable Highway!
-      spawn = {
-        position: new THREE.Vector3(368, 92, 980),
-        headingDeg: 356,
-        pitchDeg: -2.2,
-        airspeedKts: 70,
-        throttle: 0.4,
-        gearDown: true,
-        onGround: false,
-      };
-      this.showBanner('Scenic Valley Highway Approach', 'Align with the yellow highway centerline below and touch down gently!');
-    } else if (mode === 'missions') {
-      const m = MISSIONS[this.missionIndex];
-      if (m.kind === 'takeoff' || m.kind === 'circuit') {
-        spawn = { position: new THREE.Vector3(0, 29.18, 2020), headingDeg: 0, pitchDeg: 0, airspeedKts: 0, throttle: 0, gearDown: true, onGround: true };
-        this.prevOnGround = true;
-      } else {
-        spawn = { position: new THREE.Vector3(0, 545, 560), headingDeg: 0, pitchDeg: 1.2, airspeedKts: 112, throttle: 0.68, gearDown: false, onGround: false };
+    if (mode === 'missions') {
+      const m = MISSIONS[this.activeMissionIdx];
+      onApplyMissionPreset?.(m.recommendedAircraft, m.weather);
+      combat.syncAircraftLoadout(m.recommendedAircraft);
+
+      if (m.combatScenario) {
+        combat.spawnMissionScenario(m.combatScenario, (x, z) =>
+          terrain.getTerrainHeight(x, z)
+        );
       }
-      if (m.waypointIndex !== undefined) { this.activeWpIndex = m.waypointIndex; this.syncWaypointRing(); this.ringGroup.visible = true; } else { this.ringGroup.visible = false; }
-      this.showBanner(`Mission ${this.missionIndex + 1}: ${m.title}`, m.objective, 6.5);
-    } else if (mode === 'scenic_journey') {
+
+      const dep = terrain.getAirbaseById(m.departureBase);
+      if (m.kind === 'engine_out_glide') {
+        const rad = THREE.MathUtils.degToRad(dep.runwayHeadingDeg);
+        const fx = Math.sin(rad);
+        const fz = -Math.cos(rad);
+        spawn = {
+          position: new THREE.Vector3(
+            dep.runwayCenter.x - fx * 6400,
+            1780,
+            dep.runwayCenter.z - fz * 6400
+          ),
+          headingDeg: dep.runwayHeadingDeg,
+          pitchDeg: -3.0,
+          airspeedKts: 185,
+          throttle: 0,
+          gearDown: false,
+          onGround: false,
+        };
+      } else if (m.kind === 'landing') {
+        spawn = terrain.getRunwaySpawnPoint(m.departureBase, true);
+      } else if (m.airborneStart) {
+        const rad = THREE.MathUtils.degToRad(dep.runwayHeadingDeg);
+        spawn = {
+          position: new THREE.Vector3(
+            dep.runwayCenter.x + Math.sin(rad) * 400,
+            dep.elevation + 640,
+            dep.runwayCenter.z - Math.cos(rad) * 400
+          ),
+          headingDeg: dep.runwayHeadingDeg,
+          pitchDeg: 1.8,
+          airspeedKts: 290,
+          throttle: 0.74,
+          gearDown: false,
+          onGround: false,
+        };
+      } else {
+        spawn = terrain.getRunwaySpawnPoint(m.departureBase, false);
+      }
+
+      if (m.destinationBase) {
+        this.setSelectedDestination(m.destinationBase, physics);
+      } else if (m.kind === 'rescue_skim') {
+        const phli = terrain.getAirbaseById('phli');
+        this.navTargetPos = new THREE.Vector3(phli.centerX - 1800, 45, phli.centerZ - 2600);
+        this.navTargetLabel = 'Distress Beacon · Pacific Vessel';
+        this.navTargetIcao = 'SOS';
+        this.navBeaconGroup.position.copy(this.navTargetPos);
+        this.navBeaconGroup.visible = true;
+        physics.setNavTarget(this.navTargetPos);
+      } else {
+        this.navTargetPos = null;
+        physics.setNavTarget(null);
+      }
+
+      physics.spawn(spawn);
+      if (m.kind === 'engine_out_glide') {
+        physics.setEngineFailure(true);
+      }
+      this.prevOnGround = spawn.onGround;
+      this.showBanner(`OP ${this.activeMissionIdx + 1}: ${m.title}`, m.objective, 6.5);
+    } else if (mode === 'combat_patrol') {
+      combat.spawnMissionScenario('ace_furball', (x, z) => terrain.getTerrainHeight(x, z));
+      const dep = terrain.getAirbaseById(this.selectedDepartureId);
       spawn = {
-        position: new THREE.Vector3(0, 545, 560),
-        headingDeg: 0,
-        pitchDeg: 1.2,
-        airspeedKts: 112,
-        throttle: 0.68,
+        position: new THREE.Vector3(dep.centerX, 950, dep.centerZ + 600),
+        headingDeg: 35,
+        pitchDeg: 2,
+        airspeedKts: 380,
+        throttle: 0.82,
         gearDown: false,
         onGround: false,
       };
-      this.syncWaypointRing();
-      this.showBanner('Scenic Journey', this.waypoints[0].subtitle);
-    } else if (mode === 'cloud_exploration') {
-      spawn = {
-        position: new THREE.Vector3(45, 860, 420),
-        headingDeg: 0,
-        pitchDeg: 1.5,
-        airspeedKts: 110,
-        throttle: 0.7,
-        gearDown: false,
-        onGround: false,
-      };
-      this.showBanner('Cloud Exploration', 'Weave through towering cumulus cathedrals and sunlit vapor chambers');
+      this.setSelectedDestination('cvn78', physics);
+      physics.spawn(spawn);
+      this.prevOnGround = false;
+      this.showBanner(
+        'Air Superiority Patrol',
+        'Hostile interceptors active in Central Bay — lock on with missiles (F) or cannon (Space)'
+      );
     } else if (mode === 'landing_challenge') {
+      spawn = terrain.getRunwaySpawnPoint(this.selectedDepartureId, true);
+      this.setSelectedDestination(this.selectedDepartureId, physics);
+      physics.spawn(spawn);
+      this.prevOnGround = false;
+      const ab = terrain.getAirbaseById(this.selectedDepartureId);
+      this.showBanner(
+        `Final Approach · ${ab.icao}`,
+        ab.isCarrier
+          ? 'Align with angled flight deck, ~135 kts, gear down & trap arrestor wire!'
+          : 'Configure flaps & gear, hold ~130 kts, and flare smoothly over threshold'
+      );
+    } else if (mode === 'scenic_journey') {
+      this.scenicIslandCursor = 1;
+      const dep = terrain.getAirbaseById('vgcb');
       spawn = {
-        position: new THREE.Vector3(0, 205, 3850),
-        headingDeg: 0, // Straight-in scenic approach to Runway 36 with giant cloud towers ahead!
-        pitchDeg: -2.5,
-        airspeedKts: 76,
-        throttle: 0.42,
-        gearDown: true,
+        position: new THREE.Vector3(dep.runwayCenter.x, 780, dep.runwayCenter.z),
+        headingDeg: 45,
+        pitchDeg: 1.5,
+        airspeedKts: 340,
+        throttle: 0.75,
+        gearDown: false,
         onGround: false,
       };
-      this.showBanner('Final Approach — Runway 36', 'Keep gear down, ~65–75 kts, and flare gently over the threshold');
+      this.setSelectedDestination(ISLAND_AIRBASES[1].id, physics);
+      physics.spawn(spawn);
+      this.prevOnGround = false;
+      this.showBanner(
+        'Archipelago Grand Tour',
+        `Leg 1: Fly to ${ISLAND_AIRBASES[1].name} (${ISLAND_AIRBASES[1].country})`
+      );
     } else {
-      // v3: Free Flight starts on the ground on Runway 36 — take off like a real pilot
-      spawn = {
-        position: new THREE.Vector3(0, 29.18, 2020),
-        headingDeg: 0,
-        pitchDeg: 0,
-        airspeedKts: 0,
-        throttle: 0.0,
-        gearDown: true,
-        onGround: true,
-      };
-      this.prevOnGround = true;
-      this.showBanner('Dream Flight — Runway 36', 'Throttle up, rotate at ~55 kts, and climb into the Cloud Canyon');
+      // FREE FLIGHT (Configurable departure airport + ground/airborne start + nav destination!)
+      if (this.freeFlightAirborneStart) {
+        const dep = terrain.getAirbaseById(this.selectedDepartureId);
+        spawn = {
+          position: new THREE.Vector3(dep.runwayCenter.x, dep.elevation + 650, dep.runwayCenter.z + 300),
+          headingDeg: dep.runwayHeadingDeg,
+          pitchDeg: 1.8,
+          airspeedKts: 310,
+          throttle: 0.72,
+          gearDown: false,
+          onGround: false,
+        };
+      } else {
+        spawn = terrain.getRunwaySpawnPoint(this.selectedDepartureId, false);
+      }
+      this.setSelectedDestination(this.selectedDestinationId, physics);
+      physics.spawn(spawn);
+      this.prevOnGround = spawn.onGround;
+      const depAb = terrain.getAirbaseById(this.selectedDepartureId);
+      const dstAb = terrain.getAirbaseById(this.selectedDestinationId);
+      this.showBanner(
+        `${depAb.icao} · ${depAb.name}`,
+        spawn.onGround
+          ? `Cleared for takeoff · Route set to ${dstAb.icao} (${dstAb.country})`
+          : `Airborne over ${depAb.country} · Route set to ${dstAb.icao}`
+      );
     }
 
-    physics.spawn(spawn);
     onChime?.();
   }
 
-  private syncWaypointRing(): void {
-    const wp = this.waypoints[this.activeWpIndex];
-    if (!wp) return;
-    this.ringGroup.position.copy(wp.position);
-    const nextWp = this.waypoints[(this.activeWpIndex + 1) % this.waypoints.length];
-    this.ringGroup.lookAt(nextWp.position);
-  }
-
-  public showBanner(title: string, subtitle: string, duration = 5.2): void {
+  public showBanner(title: string, subtitle: string, duration = 5.4): void {
     this.bannerTitle = title;
     this.bannerSubtitle = subtitle;
     this.bannerTimer = duration;
@@ -307,10 +541,11 @@ export class GameplayManager {
 
   public update(
     dt: number,
-    elapsed: number,
+    _elapsed: number,
     telemetry: FlightTelemetry,
-    airport: AirportInfo,
-    onWaypointReached?: () => void
+    terrain: TerrainSystem,
+    combatSnap: CombatHudSnapshot,
+    onMilestone?: (missionCompletedId?: string, score?: number) => void
   ): GameplayStatus {
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
@@ -324,89 +559,202 @@ export class GameplayManager {
       this.lastAirborneVsFpm = telemetry.verticalSpeedFpm;
     }
 
-    let wpDist = 0;
-    let wpName = '';
-
-    if (this.mode === 'scenic_journey' && this.waypoints.length > 0) {
-      const wp = this.waypoints[this.activeWpIndex];
-      wpName = wp.name;
-      wpDist = telemetry.position.distanceTo(wp.position);
-
-      const pulse = 1.0 + Math.sin(elapsed * 2.4) * 0.05;
-      this.ringGroup.scale.setScalar(pulse);
-      this.ringGroup.rotation.z += dt * 0.25;
-
-      if (wpDist < wp.radius) {
-        this.activeWpIndex = (this.activeWpIndex + 1) % this.waypoints.length;
-        this.syncWaypointRing();
-        const nextWp = this.waypoints[this.activeWpIndex];
-        this.showBanner(nextWp.name, nextWp.subtitle, 5.5);
-        onWaypointReached?.();
-      }
-    }
-
-    // Show gentle touchdown feedback whenever landing smoothly on Runway OR Scenic Highway in any mode!
-    if (telemetry.onGround && !this.prevOnGround) {
+    // Evaluate Runway / Carrier / Highway Touchdown Quality on ANY of the 6 Islands or CVN-78!
+    if (telemetry.onGround && !this.prevOnGround && !telemetry.crashed) {
       const sinkFpm = Math.round(Math.abs(this.lastAirborneVsFpm));
-      if (telemetry.surfaceType === 'highway') {
-        const msg = sinkFpm < 240 ? 'Butter-Smooth Highway Touchdown!' : 'Landed on Scenic Valley Highway!';
-        this.showBanner(msg, `Vertical rate: -${sinkFpm} fpm • Ready to roll or take off again`, 5.5);
-        onWaypointReached?.();
+      const nearest = terrain.findNearestAirbase(telemetry.position.x, telemetry.position.z);
+      if (telemetry.surfaceType === 'carrier') {
+        this.landingSummary = `Carrier Arrested Trap · CVN-78 (-${sinkFpm} fpm)`;
+        this.showBanner(
+          '3-WIRE CARRIER TRAP · CVN-78!',
+          `Touchdown sink rate: -${sinkFpm} fpm · Tailhook engaged`,
+          6.0
+        );
+        onMilestone?.();
       } else if (telemetry.surfaceType === 'runway') {
-        this.landingEvaluated = true;
-        const dx = Math.abs(telemetry.position.x - airport.runwayCenter.x);
         const rating =
-          sinkFpm < 170 && dx < 6
-            ? 'Butter-Smooth Greased Landing!'
-            : sinkFpm < 350
-            ? 'Smooth Runway Touchdown!'
-            : 'Safe Runway Arrival';
+          sinkFpm < 180
+            ? `Greased Touchdown at ${nearest.airbase.icao}!`
+            : sinkFpm < 380
+              ? `Smooth Arrival at ${nearest.airbase.icao}!`
+              : `Firm Touchdown at ${nearest.airbase.icao}`;
         this.landingSummary = `${rating} (-${sinkFpm} fpm)`;
-        this.showBanner(rating, `Touchdown rate: -${sinkFpm} fpm`, 6.0);
-        onWaypointReached?.();
+        this.showBanner(
+          rating,
+          `${nearest.airbase.name} (${nearest.airbase.country}) · -${sinkFpm} fpm`,
+          6.0
+        );
+        onMilestone?.();
+      } else if (telemetry.surfaceType === 'highway') {
+        this.showBanner(
+          'Marine Drive Highway Touchdown',
+          `Vertical rate: -${sinkFpm} fpm · Coastal asphalt clear`,
+          5.0
+        );
+        onMilestone?.();
       }
     }
 
-    if (this.mode === 'landing_challenge') {
-      wpName = 'Runway 36 Threshold';
-      wpDist = telemetry.position.distanceTo(airport.thresholdSouth);
+    // Scenic Archipelago Tour leg progression
+    if (this.mode === 'scenic_journey' && this.navTargetPos) {
+      const d = telemetry.position.distanceTo(this.navTargetPos);
+      if (d < 1600) {
+        this.scenicIslandCursor = (this.scenicIslandCursor + 1) % ISLAND_AIRBASES.length;
+        const nextAb = ISLAND_AIRBASES[this.scenicIslandCursor];
+        this.setSelectedDestination(nextAb.id);
+        this.showBanner(
+          `Sector Reached · Next: ${nextAb.icao}`,
+          `Proceed to ${nextAb.name} (${nextAb.country})`,
+          6.0
+        );
+        onMilestone?.();
+      }
     }
 
-    // v3 Missions objective tracking
+    // Campaign Mission Evaluation
     let missionFields: Partial<GameplayStatus> = {};
     if (this.mode === 'missions') {
-      const m = MISSIONS[this.missionIndex];
-      if (!telemetry.onGround && telemetry.aglM > 20) this.missionWasAirborne = true;
-      let complete = false;
-      if (m.kind === 'takeoff') {
-        complete = this.missionWasAirborne && telemetry.aglM > 120;
-      } else if (m.kind === 'waypoint' || m.kind === 'skim') {
-        const wp = this.waypoints[m.waypointIndex ?? 0];
-        wpName = wp.name; wpDist = telemetry.position.distanceTo(wp.position);
-        const pulse = 1.0 + Math.sin(elapsed * 2.4) * 0.05;
-        this.ringGroup.scale.setScalar(pulse);
-        if (m.kind === 'waypoint') complete = wpDist < wp.radius;
-        else complete = wpDist < wp.radius * 1.6 && telemetry.aglM < 25 && telemetry.aglM > 0;
-      } else if (m.kind === 'circuit') {
-        const wp = this.waypoints[m.waypointIndex ?? 6];
-        if (this.missionStage === 0 && this.missionWasAirborne && telemetry.aglM > 60) this.missionStage = 1;
-        else if (this.missionStage === 1) {
-          wpName = wp.name; wpDist = telemetry.position.distanceTo(wp.position);
-          if (wpDist < wp.radius) this.missionStage = 2;
-        } else if (this.missionStage === 2 && telemetry.onGround && this.prevOnGround === false) {
-          // landing event handled below via landingSummary check in next frames
-        }
-        if (this.missionStage === 2 && telemetry.onGround && telemetry.surfaceType === 'runway' && this.landingSummary) {
-          complete = !this.landingSummary.includes('Safe Runway Arrival') || Math.abs(this.lastAirborneVsFpm) < 350;
+      const m = MISSIONS[this.activeMissionIdx];
+      if (!this.missionDone && !this.missionFailed) {
+        this.missionTimer += dt;
+
+        if (telemetry.crashed) {
+          this.missionFailed = true;
+          this.showBanner('MISSION FAILED', 'Aircraft lost — press Reset or reopen Missions to retry', 7);
+        } else if (m.timeLimitSec && this.missionTimer > m.timeLimitSec) {
+          this.missionFailed = true;
+          this.showBanner('MISSION FAILED · TIME EXPIRED', 'Engage full afterburner and retry sprint', 7);
+        } else {
+          let complete = false;
+
+          if (m.kind === 'takeoff') {
+            complete = !telemetry.onGround && !telemetry.gearDown && telemetry.altitudeFt >= 1800;
+          } else if (m.kind === 'landing') {
+            complete =
+              telemetry.onGround &&
+              telemetry.surfaceType === 'runway' &&
+              telemetry.nearestAirbaseId === (m.destinationBase ?? m.departureBase) &&
+              telemetry.airspeedKts < 35 &&
+              Math.abs(this.lastAirborneVsFpm) < 480;
+          } else if (m.kind === 'stall_recovery') {
+            complete = telemetry.altitudeFt >= 9500 && telemetry.mach >= 1.05;
+          } else if (m.kind === 'ferry_land' || m.kind === 'engine_out_glide') {
+            if (!telemetry.onGround && telemetry.aglM > 80) this.missionStage = 1;
+            complete =
+              (this.missionStage === 1 || m.airborneStart === true) &&
+              telemetry.onGround &&
+              telemetry.surfaceType === 'runway' &&
+              telemetry.nearestAirbaseId === m.destinationBase &&
+              telemetry.airspeedKts < 40;
+          } else if (m.kind === 'rescue_skim') {
+            if (this.missionStage === 0 && this.navTargetPos) {
+              const distSos = Math.hypot(
+                telemetry.position.x - this.navTargetPos.x,
+                telemetry.position.z - this.navTargetPos.z
+              );
+              if (distSos < 420 && telemetry.altitudeFt < 280) {
+                this.missionStage = 1;
+                this.navBeaconGroup.visible = false;
+                this.setSelectedDestination('phli');
+                this.showBanner(
+                  'Survivors Located!',
+                  'Coordinates relayed — now land safely at Barking Sands (PHLI)',
+                  6
+                );
+                onMilestone?.();
+              }
+            } else if (this.missionStage === 1) {
+              complete =
+                telemetry.onGround &&
+                telemetry.surfaceType === 'runway' &&
+                telemetry.nearestAirbaseId === 'phli' &&
+                telemetry.airspeedKts < 35;
+            }
+          } else if (m.kind === 'mach_sprint') {
+            const cvn = terrain.getAirbaseById('cvn78');
+            const rjfj = terrain.getAirbaseById('rjfj');
+            if (this.missionStage === 0) {
+              this.navTargetPos = cvn.runwayCenter.clone();
+              this.navTargetIcao = 'CVN-78';
+              this.navTargetLabel = 'CVN-78 · Carrier Checkpoint';
+              if (
+                Math.hypot(
+                  telemetry.position.x - cvn.centerX,
+                  telemetry.position.z - cvn.centerZ
+                ) < 1600
+              ) {
+                this.missionStage = 1;
+                this.setSelectedDestination('rjfj');
+                this.showBanner('CVN-78 Passed!', 'Sprint northeast to Mount Fuji Airspace (RJFJ)!', 5);
+              }
+            } else if (this.missionStage === 1) {
+              complete =
+                Math.hypot(
+                  telemetry.position.x - rjfj.centerX,
+                  telemetry.position.z - rjfj.centerZ
+                ) < 3800;
+            }
+          } else if (m.kind === 'combat_kills') {
+            complete = combatSnap.missionKills >= (m.targetKills ?? 3);
+          } else if (m.kind === 'combat_then_carrier') {
+            if (this.missionStage === 0 && combatSnap.missionKills >= (m.targetKills ?? 4)) {
+              this.missionStage = 1;
+              this.setSelectedDestination('cvn78');
+              this.showBanner(
+                'Airspace Cleared · RTB Carrier CVN-78!',
+                'All Crimson Aces splashed — trap on USS Ford (CVN-78) flight deck!',
+                6.5
+              );
+              onMilestone?.();
+            } else if (this.missionStage === 1) {
+              complete =
+                telemetry.onGround &&
+                telemetry.surfaceType === 'carrier' &&
+                telemetry.airspeedKts < 25;
+            }
+          }
+
+          if (complete) {
+            this.missionDone = true;
+            const healthBonus = Math.round(telemetry.hullIntegrity * 8);
+            const speedBonus = Math.max(0, Math.round(400 - this.missionTimer * 1.5));
+            this.missionScore = 1000 + healthBonus + speedBonus;
+            this.showBanner(
+              `OPERATION COMPLETE · SCORE ${this.missionScore}`,
+              `${m.title} accomplished! Open Operations menu for next sortie.`,
+              8.0
+            );
+            onMilestone?.(m.id, this.missionScore);
+          }
         }
       }
-      if (complete && !this.missionDone) {
-        this.missionDone = true;
-        saveMissionProgress(this.missionIndex + 1);
-        this.showBanner(`Mission Complete: ${m.title}`, this.missionIndex + 1 < MISSIONS.length ? `Next: ${MISSIONS[this.missionIndex + 1].title} — restart Missions to continue` : 'Campaign complete — congratulations, pilot!', 7);
-        onWaypointReached?.();
+
+      missionFields = {
+        missionId: m.id,
+        missionTitle: m.title,
+        missionObjective: m.objective,
+        missionIndex: this.activeMissionIdx + 1,
+        missionTotal: MISSIONS.length,
+        missionCompleted: this.missionDone,
+        missionFailed: this.missionFailed,
+        missionScore: this.missionScore,
+        missionTimerSec: Math.round(this.missionTimer),
+      };
+    }
+
+    // Navigation Telemetry Calculation (Distance, Bearing, Live ETA!)
+    let navDist = 0;
+    let navBrg = 0;
+    let navEta: number | null = null;
+    if (this.navTargetPos) {
+      const dx = this.navTargetPos.x - telemetry.position.x;
+      const dz = this.navTargetPos.z - telemetry.position.z;
+      navDist = Math.hypot(dx, dz);
+      navBrg = ((THREE.MathUtils.radToDeg(Math.atan2(dx, -dz)) % 360) + 360) % 360;
+      const gsMs = telemetry.groundSpeedKts * 0.514444;
+      if (gsMs > 8) {
+        navEta = Math.round(navDist / gsMs);
       }
-      missionFields = { missionId: m.id, missionTitle: m.title, missionObjective: m.objective, missionIndex: this.missionIndex + 1, missionTotal: MISSIONS.length, missionCompleted: this.missionDone };
     }
 
     this.prevOnGround = telemetry.onGround;
@@ -415,10 +763,12 @@ export class GameplayManager {
       mode: this.mode,
       bannerTitle: this.bannerTitle,
       bannerSubtitle: this.bannerSubtitle,
-      waypointIndex: this.activeWpIndex + 1,
-      waypointTotal: this.waypoints.length,
-      waypointName: wpName,
-      waypointDistanceM: Math.round(wpDist),
+      navWaypointName: this.navTargetLabel,
+      navWaypointIcao: this.navTargetIcao,
+      navWaypointPos: this.navTargetPos,
+      navDistanceM: Math.round(navDist),
+      navBearingDeg: Math.round(navBrg),
+      navEtaSec: navEta,
       landingSummary: this.landingSummary,
       ...missionFields,
     };

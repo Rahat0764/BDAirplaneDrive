@@ -1,0 +1,33 @@
+# Changelog
+
+## v4.0.0 — Complete Next-Generation Overhaul
+
+### Flight Physics & Controls
+- Fixed inverted/inconsistent pitch and uncontrolled roll-inversion bugs across keyboard, touch, and gamepad (`W` / `ArrowUp` / Touch Stick Up / Gamepad Stick Up now consistently climb).
+- Engineered three selectable flight control laws: **Arcade Fly-By-Wire**, **Assisted Tactical FBW** (default, with bank-angle command, coordinated turn compensation, G-limiter, and pitch attitude envelope protection preventing accidental upside-down flips), and **Realistic 6-DOF Simulation** (unrestricted aerobatics + manual pitch trim).
+- Expanded 120 Hz SI aerodynamics to stratospheric ceiling (`16,500 m` / `54,100 ft`) with ISA temperature/density/speed-of-sound lapse, IAS/TAS/GS separation, Mach wave drag, 3-stage flaps, turbine spool lag, fuel burn, LNAV/ALT/SPD Autopilot, carrier tailhook arrestor-wire physics, and optional Mobile Gyroscope tilt input.
+
+### World, Real-Earth DEM & Multi-Island Operations
+- Added `scripts/fetch-earth-dem.mjs` and `public/data/earth_dem_v4.bin` (`192 KB`) containing real SRTM/Terrarium elevation grids for 6 regions: **Cox's Bazar (`VGCB`, Bangladesh)**, **Mount Fuji (`RJFJ`, Japan)**, **Lofoten Fjords (`ENLK`, Norway)**, **Aegean Caldera (`LGSR`, Greece)**, **Red Mesa (`OYSQ`, Socotra)**, and **Barking Sands (`PHLI`, Kauai, Hawaii)**, plus **Offshore Aircraft Carrier `CVN-78`**.
+- Added off-main-thread Web Worker DEM decoding (`src/workers/demWorker.ts`), 3-level distance `THREE.LOD` island meshes, multi-biome terrain shader, shallow coastal lagoon reef shading, animated windsocks, rotating radar towers, and PAPI runway lights.
+
+### Graphics, Clouds, Aircraft Fleet & Combat
+- Added `WebGPUAccelerator` (native `navigator.gpu` WGSL `@compute` texture synthesis with deterministic WebGL 2 fallback) and `PostFXPipeline` (multisampled Half-Float HDR + Dual-Kawase Bloom + G-force vignette + lightning illumination).
+- Upgraded `CloudSystem`, `SkyAtmosphere`, and `WeatherFX` with 4 world-altitude cloud layers, altitude-reactive horizon cloud deck & stratospheric sky darkening, 3D world-space airflow parallax motes, snow flurries, and 3D forked thunderstorm lightning with delayed thunder audio.
+- Expanded aircraft fleet to 7 models across Fighter (`F-22A Strike Raptor`, `F-16V Viper Bengal`, `Su-57M Felon`), Commercial/BizJet (`B737-900 Dreamliner`, `Citation XLS`), and Prop/STOL (`SR-9 Turboprop`, `Skyhawk Amphibian 180`) with 4 liveries, rotatable 3D Hangar showcase, live 3D cockpit PFD/MFD displays, afterburner shock diamonds, and Mach vapor cones.
+- Added `CombatSystem` (proportional-navigation guided missiles, 20mm rotary cannon, countermeasure flares, civil AI air traffic, hostile fighters/drones/SAM/radar targets) and 12 structured operations across Training, Civil, Special/Rescue, and Combat categories.
+
+### UI/UX, Audio & QA
+- Redesigned UI with commercial aviation aesthetics, collimated 2D canvas HUD (pitch ladder, 3D Flight Path Vector, target diamonds, radar minimap), interactive pan/zoom Archipelago World Map (`M`), Pilot Logbook & achievements, flight state save/restore, `F3` Developer Diagnostics overlay, and `Auto / Ultra Low / Low / Medium / High / Ultra` presets + FPS limiter.
+- Added automated physics, control, and DEM test suite (`tests/physics-controls.test.mjs`).
+
+---
+
+## v3.1.0
+- Real-metric SI dynamic pressure aerodynamics, relative wind airflow, 120 Hz physics substeps, and height-query caching.
+
+## v3.0.0
+- Ground runway spawn, control surface actuator lag, 6-mission campaign, controller badges, and `localStorage` settings persistence.
+
+## v2.0.0
+- Volumetric cumulus puffs, open-sea Gerstner waves, real-time solar sky, and offline PWA installer.
