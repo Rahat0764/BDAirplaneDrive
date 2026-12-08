@@ -7,22 +7,26 @@ import {
 } from '../types';
 import { clamp } from '../utils/noise';
 
-const STORAGE_KEY = 'dream_flight_controller_v3';
+const STORAGE_KEY = 'apex_sky_controller_v4';
 
 export const DEFAULT_CONTROLLER_MAPPING: ControllerMapping = {
   pitchAxis: 1,
   rollAxis: 0,
   yawAxis: 2,
-  throttleUpBtn: 7,   // R2 / RT
-  throttleDownBtn: 6, // L2 / LT
+  throttleUpBtn: 7,   // R2 / RT -> Throttle + Afterburner
+  throttleDownBtn: 6, // L2 / LT -> Reduce Throttle / Brake
+  fireMissileBtn: 5,  // R1 / RB -> Fire Guided Missile
+  fireCannonBtn: 2,   // Square / X -> 20mm Rotary Cannon
+  flareBtn: 1,        // Circle / B -> Countermeasure Flares
+  afterburnerBtn: 10, // L3 -> Thruster Boost Hold
   cameraBtn: 4,       // L1 / LB -> Switch Camera
-  weatherBtn: 5,      // R1 / RB -> Switch Weather
+  weatherBtn: 13,     // D-Pad Down -> Cycle Weather
   timeBtn: 3,         // Triangle / Y -> Switch Time of Day
   gearBtn: 0,         // Cross / A -> Landing Gear
-  airbrakeBtn: 2,     // Square / X -> Airbrake (hold)
-  resetBtn: 1,        // Circle / B -> Reset / Stabilize
+  airbrakeBtn: 6,     // L2 -> Airbrake
+  resetBtn: 8,        // Share / Back -> Stabilize / Map
   pauseBtn: 9,        // Options / Start -> Menu
-  hudBtn: 8,          // Share / Select -> Toggle HUD Mode
+  hudBtn: 15,         // D-Pad Right -> Toggle HUD Mode
   zoomBtn: 11,        // R3 -> Camera Zoom Distance
 };
 
@@ -57,22 +61,40 @@ type ExtendedGamepad = Omit<Gamepad, 'vibrationActuator'> & {
 
 export class InputManager {
   public settings: ControllerSettings = {
-    deadzone: 0.11,
+    deadzone: 0.1,
     sensitivity: 1.0,
+    pitchSensitivity: 1.0,
+    rollSensitivity: 1.0,
+    yawSensitivity: 1.0,
     invertPitch: false,
+    invertRoll: false,
+    gyroEnabled: false,
+    touchLayoutScale: 1.0,
     vibrationEnabled: true,
     axisCenterOffsets: [0, 0, 0, 0],
     mapping: { ...DEFAULT_CONTROLLER_MAPPING },
   };
 
   private keys = new Set<string>();
+  private rightMouseFire = false;
+  private gyroPitch = 0;
+  private gyroRoll = 0;
+  private gyroBaselineBeta: number | null = null;
+  private gyroBound = false;
   private oneShotActions = {
+    fireMissile: false,
+    deployFlare: false,
+    cycleFlaps: false,
+    toggleParkingBrake: false,
+    toggleAutopilot: false,
+    toggleDiagnostics: false,
     toggleGear: false,
     switchCamera: false,
     cycleWeather: false,
     cycleTime: false,
     cycleAircraft: false,
     toggleZoom: false,
+    toggleMap: false,
     resetAircraft: false,
     togglePause: false,
     cycleHud: false,
@@ -82,7 +104,9 @@ export class InputManager {
   public touchStickY = 0;
   public touchYaw = 0;
   public touchThrottleDirect: number | null = null;
+  public touchAfterburner = false;
   public touchAirbrake = false;
+  public touchCannonHold = false;
   private touchActive = false;
 
   private lookAccumX = 0;
@@ -94,7 +118,7 @@ export class InputManager {
 
   private activeGamepadIndex: number | null = null;
   private prevBtnPressed: boolean[] = [];
-  private activeSource: 'keyboard' | 'gamepad' | 'touch' = 'keyboard';
+  private activeSource: 'keyboard' | 'gamepad' | 'touch' | 'gyro' = 'keyboard';
   private onConnectionChange?: (connected: boolean, label: string) => void;
   private remapCaptureCallback: ((kind: 'button' | 'axis', index: number) => void) | null = null;
 
@@ -102,7 +126,10 @@ export class InputManager {
   private impulseLockUntil = 0;
   private stickNavCooldown = 0;
 
-  constructor(canvas: HTMLCanvasElement, onGamepadNotice?: (connected: boolean, label: string) => void) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    onGamepadNotice?: (connected: boolean, label: string) => void
+  ) {
     this.onConnectionChange = onGamepadNotice;
     this.loadSettings();
     this.bindKeyboard();
@@ -136,7 +163,7 @@ export class InputManager {
 
   public resetControllerDefaults(): void {
     this.settings = {
-      deadzone: 0.11,
+      deadzone: 0.1,
       sensitivity: 1.0,
       invertPitch: false,
       vibrationEnabled: true,
@@ -146,7 +173,12 @@ export class InputManager {
     this.saveSettings();
   }
 
-  public triggerVibration(durationMs: number, strongMag: number, weakMag: number, allowPhoneFallback = true): void {
+  public triggerVibration(
+    durationMs: number,
+    strongMag: number,
+    weakMag: number,
+    allowPhoneFallback = true
+  ): void {
     if (!this.settings.vibrationEnabled) return;
 
     const gp = this.findActiveGamepad() as ExtendedGamepad | null;
@@ -163,36 +195,62 @@ export class InputManager {
             weakMagnitude: clamp(weakMag, 0, 1),
           })
           .catch(() => {});
-      } else if (gp.hapticActuators && gp.hapticActuators.length > 0 && typeof gp.hapticActuators[0]?.pulse === 'function') {
+      } else if (
+        gp.hapticActuators &&
+        gp.hapticActuators.length > 0 &&
+        typeof gp.hapticActuators[0]?.pulse === 'function'
+      ) {
         handledByGamepad = true;
-        gp.hapticActuators[0].pulse(clamp(Math.max(strongMag, weakMag), 0, 1), durationMs).catch(() => {});
+        gp.hapticActuators[0]
+          .pulse(clamp(Math.max(strongMag, weakMag), 0, 1), durationMs)
+          .catch(() => {});
       }
     }
 
     if (!handledByGamepad && allowPhoneFallback && typeof navigator.vibrate === 'function') {
       try {
-        navigator.vibrate(Math.min(220, Math.max(16, Math.round(durationMs * Math.max(strongMag, 0.35)))));
+        navigator.vibrate(
+          Math.min(200, Math.max(14, Math.round(durationMs * Math.max(strongMag, 0.32))))
+        );
       } catch {
         // Ignore
       }
     }
   }
 
-  public processFlightHaptics(dt: number, haptics: HapticFeedbackEvents, stalling: boolean): void {
+  public processFlightHaptics(
+    dt: number,
+    haptics: HapticFeedbackEvents,
+    stalling: boolean
+  ): void {
     if (!this.settings.vibrationEnabled) return;
     const now = performance.now();
 
+    if (haptics.explosionPulse > 0.05) {
+      const mag = clamp(haptics.explosionPulse, 0.45, 1.0);
+      this.impulseLockUntil = now + 240;
+      this.triggerVibration(240, mag, mag * 0.9, true);
+      return;
+    }
+
+    if (haptics.weaponFirePulse > 0.05) {
+      const mag = clamp(haptics.weaponFirePulse, 0.25, 0.85);
+      this.impulseLockUntil = now + 110;
+      this.triggerVibration(110, mag, mag * 0.7, true);
+      return;
+    }
+
     if (haptics.scrapeIntensity > 0.05) {
       const mag = clamp(haptics.scrapeIntensity, 0.35, 1.0);
-      this.impulseLockUntil = now + 220;
-      this.triggerVibration(220, mag, mag * 0.82, true);
+      this.impulseLockUntil = now + 210;
+      this.triggerVibration(210, mag, mag * 0.82, true);
       return;
     }
 
     if (haptics.touchdownIntensity > 0.05) {
       const mag = clamp(haptics.touchdownIntensity, 0.28, 1.0);
-      this.impulseLockUntil = now + 180;
-      this.triggerVibration(180, mag * 0.9, mag * 0.62, true);
+      this.impulseLockUntil = now + 170;
+      this.triggerVibration(170, mag * 0.9, mag * 0.62, true);
       return;
     }
 
@@ -203,25 +261,36 @@ export class InputManager {
       if (haptics.groundRollSpeedNorm > 0.08) {
         this.rollRumbleTimer = 0.09;
         const r = haptics.groundRollSpeedNorm;
-        this.triggerVibration(95, r * 0.16, r * 0.36, false);
+        this.triggerVibration(90, r * 0.16, r * 0.36, false);
       } else if (stalling) {
         this.rollRumbleTimer = 0.14;
-        this.triggerVibration(110, 0.12, 0.28, false);
+        this.triggerVibration(110, 0.14, 0.3, false);
       }
     }
   }
 
   private bindKeyboard(): void {
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) {
+        e.preventDefault();
+      }
       if (e.repeat) return;
       this.keys.add(e.code);
       this.activeSource = 'keyboard';
 
+      if (e.code === 'KeyF' || e.code === 'Enter') this.oneShotActions.fireMissile = true;
+      if (e.code === 'KeyX') this.oneShotActions.deployFlare = true;
+      if (e.code === 'KeyL') this.oneShotActions.cycleFlaps = true;
+      if (e.code === 'KeyK') this.oneShotActions.toggleParkingBrake = true;
+      if (e.code === 'KeyO') this.oneShotActions.toggleAutopilot = true;
+      if (e.code === 'F3' || e.code === 'Semicolon') this.oneShotActions.toggleDiagnostics = true;
       if (e.code === 'KeyG') this.oneShotActions.toggleGear = true;
       if (e.code === 'KeyC') this.oneShotActions.switchCamera = true;
       if (e.code === 'KeyV') this.oneShotActions.cycleWeather = true;
       if (e.code === 'KeyT') this.oneShotActions.cycleTime = true;
+      if (e.code === 'KeyU') this.oneShotActions.cycleAircraft = true;
       if (e.code === 'KeyZ') this.oneShotActions.toggleZoom = true;
+      if (e.code === 'KeyM') this.oneShotActions.toggleMap = true;
       if (e.code === 'Backspace' || e.code === 'Backquote') this.oneShotActions.resetAircraft = true;
       if (e.code === 'Escape' || e.code === 'KeyP') this.oneShotActions.togglePause = true;
       if (e.code === 'KeyH') this.oneShotActions.cycleHud = true;
@@ -233,11 +302,17 @@ export class InputManager {
 
     window.addEventListener('blur', () => {
       this.keys.clear();
+      this.rightMouseFire = false;
     });
   }
 
   private bindPointerLook(canvas: HTMLCanvasElement): void {
     canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button === 2) {
+        this.oneShotActions.fireMissile = true;
+        this.rightMouseFire = true;
+        return;
+      }
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (this.pointerDraggingLook) return;
       this.pointerDraggingLook = true;
@@ -257,6 +332,9 @@ export class InputManager {
     });
 
     const endLook = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button === 2) {
+        this.rightMouseFire = false;
+      }
       if (e.pointerId === this.lookPointerId) {
         this.pointerDraggingLook = false;
         this.lookPointerId = null;
@@ -285,26 +363,29 @@ export class InputManager {
     });
   }
 
-  public identifyControllerProfile(gp: Gamepad): { profileLabel: string; compatibilityNote: string } {
+  public identifyControllerProfile(gp: Gamepad): {
+    profileLabel: string;
+    compatibilityNote: string;
+  } {
     const idLower = gp.id.toLowerCase();
     const isStandard = gp.mapping === 'standard';
-    let profileLabel = 'Bluetooth / USB Gamepad';
+    let profileLabel = 'Bluetooth / USB Flight Pad';
 
     if (idLower.includes('054c') && (idLower.includes('0ce6') || idLower.includes('dualsense'))) {
-      profileLabel = 'PlayStation DualSense Controller';
+      profileLabel = 'DualSense Wireless Controller';
     } else if (
       idLower.includes('054c') ||
       idLower.includes('dualshock') ||
       idLower.includes('wireless controller')
     ) {
-      profileLabel = 'PS4 DualShock 4 Controller';
+      profileLabel = 'DualShock 4 Controller';
     } else if (idLower.includes('xbox') || idLower.includes('045e') || idLower.includes('xinput')) {
       profileLabel = 'Xbox Wireless Controller';
     }
 
     const compatibilityNote = isStandard
-      ? 'Standard W3C Gamepad mapping active (L1 Camera, R1 Weather, Full Menu Control).'
-      : 'Non-standard controller mapping detected — customize axes/buttons below if needed.';
+      ? 'Standard mapping active (R2 Throttle/Thruster, R1 Missile, Square Cannon, L1 Camera).'
+      : 'Custom mapping active — remap axes or buttons below if needed.';
 
     return { profileLabel, compatibilityNote };
   }
@@ -339,7 +420,7 @@ export class InputManager {
         axes: [],
         buttons: [],
         compatibilityNote:
-          'Press any button on a paired PS4, DualSense, Xbox, or Bluetooth controller to connect.',
+          'Press any button on a paired PS4, DualSense, Xbox, or Bluetooth gamepad to connect.',
       };
     }
 
@@ -398,6 +479,46 @@ export class InputManager {
     return v;
   }
 
+  public async enableGyroscope(enable: boolean): Promise<boolean> {
+    if (!enable) {
+      this.settings.gyroEnabled = false;
+      this.gyroPitch = 0;
+      this.gyroRoll = 0;
+      this.gyroBaselineBeta = null;
+      this.saveSettings();
+      return false;
+    }
+    const DevOrient = window.DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<string>;
+    };
+    if (DevOrient && typeof DevOrient.requestPermission === 'function') {
+      try {
+        const res = await DevOrient.requestPermission();
+        if (res !== 'granted') return false;
+      } catch {
+        return false;
+      }
+    }
+    if (!this.gyroBound) {
+      this.gyroBound = true;
+      window.addEventListener('deviceorientation', (ev) => {
+        if (!this.settings.gyroEnabled || ev.beta === null || ev.gamma === null) return;
+        const isLandscape = window.innerWidth > window.innerHeight;
+        const rawTiltRoll = isLandscape ? ev.beta : ev.gamma;
+        const rawTiltPitch = isLandscape ? -ev.gamma : ev.beta;
+        if (this.gyroBaselineBeta === null) {
+          this.gyroBaselineBeta = rawTiltPitch;
+        }
+        this.gyroRoll = clamp(rawTiltRoll / 32, -1, 1);
+        this.gyroPitch = clamp((rawTiltPitch - this.gyroBaselineBeta) / 26, -1, 1);
+      });
+    }
+    this.gyroBaselineBeta = null;
+    this.settings.gyroEnabled = true;
+    this.saveSettings();
+    return true;
+  }
+
   public notifyTouchUsed(): void {
     this.touchActive = true;
     this.activeSource = 'touch';
@@ -409,18 +530,24 @@ export class InputManager {
     const abs = Math.abs(centered);
     if (abs <= dz) return 0;
     const norm = (abs - dz) / Math.max(1 - dz, 0.05);
-    // Silky progressive flight stick response curve for micro-precision + crisp full deflection
-    const curved = Math.pow(clamp(norm, 0, 1), 1.42) * this.settings.sensitivity;
+    const curved = Math.pow(clamp(norm, 0, 1), 1.32) * this.settings.sensitivity;
     return clamp(Math.sign(centered) * curved, -1, 1);
   }
 
   public poll(inMenu = false): ControlInputs {
+    // Sign convention (100% consistent across Keyboard, Touch & Gamepad):
+    // pitch > 0 => CLIMB (Nose Up) | pitch < 0 => DIVE (Nose Down)
+    // roll  < 0 => BANK/TURN LEFT  | roll  > 0 => BANK/TURN RIGHT
     let pitch = 0;
     let roll = 0;
     let yaw = 0;
     let throttleDelta = 0;
     let throttleDirect: number | null = null;
+    let afterburner = false;
     let airbrake = false;
+    let fireCannon = false;
+    let barrelRollDir = 0;
+    let trimDelta = 0;
 
     const menuNav: MenuNavActions = {
       up: false,
@@ -433,26 +560,60 @@ export class InputManager {
       nextTab: false,
     };
 
-    if (this.keys.has('KeyW') || this.keys.has('ArrowDown')) pitch -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowUp')) pitch += 1;
+    // Keyboard flight stick: W / ArrowUp climbs (+1), S / ArrowDown dives (-1)!
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) pitch += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) pitch -= 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) roll -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) roll += 1;
     if (this.keys.has('KeyQ')) yaw -= 1;
     if (this.keys.has('KeyE')) yaw += 1;
-    if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('KeyR')) {
-      throttleDelta += 1;
-    }
-    if (this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.keys.has('KeyF')) {
-      throttleDelta -= 1;
-    }
-    if (this.keys.has('Space') || this.keys.has('KeyB')) {
-      airbrake = true;
+
+    // Deliberate evasive 360 barrel roll when holding Alt + A/D
+    if (this.keys.has('AltLeft') || this.keys.has('AltRight')) {
+      if (roll < -0.2) barrelRollDir = -1;
+      else if (roll > 0.2) barrelRollDir = 1;
     }
 
-    // Touch controls with smooth progressive response curve
+    if (
+      this.keys.has('ShiftLeft') ||
+      this.keys.has('ShiftRight') ||
+      this.keys.has('KeyR') ||
+      this.keys.has('Equal')
+    ) {
+      throttleDelta += 1;
+    }
+    if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('Tab')) {
+      afterburner = true;
+    }
+    if (
+      this.keys.has('ControlLeft') ||
+      this.keys.has('ControlRight') ||
+      this.keys.has('Minus')
+    ) {
+      throttleDelta -= 1;
+    }
+    if (this.keys.has('KeyB')) {
+      airbrake = true;
+    }
+    if (this.keys.has('Space')) {
+      fireCannon = true;
+    }
+    if (this.keys.has('BracketRight')) trimDelta += 1;
+    if (this.keys.has('BracketLeft')) trimDelta -= 1;
+
+    // Optional Gyroscope tilt control
+    if (this.settings.gyroEnabled && !inMenu) {
+      if (Math.abs(this.gyroRoll) > 0.04 || Math.abs(this.gyroPitch) > 0.04) {
+        roll += this.gyroRoll;
+        pitch += this.gyroPitch;
+        this.activeSource = 'gyro';
+      }
+    }
+
+    // Touch controls: dragging stick UP gives touchStickY < 0 => invert to +pitch (CLIMB)!
     if (Math.abs(this.touchStickX) > 0.01 || Math.abs(this.touchStickY) > 0.01) {
-      const curveX = Math.sign(this.touchStickX) * Math.pow(Math.abs(this.touchStickX), 1.28);
-      const curveY = Math.sign(this.touchStickY) * Math.pow(Math.abs(this.touchStickY), 1.28);
+      const curveX = Math.sign(this.touchStickX) * Math.pow(Math.abs(this.touchStickX), 1.22);
+      const curveY = Math.sign(-this.touchStickY) * Math.pow(Math.abs(this.touchStickY), 1.22);
       roll += curveX * this.settings.sensitivity;
       pitch += curveY * this.settings.sensitivity;
       this.activeSource = 'touch';
@@ -465,8 +626,17 @@ export class InputManager {
       throttleDirect = this.touchThrottleDirect;
       this.activeSource = 'touch';
     }
+    if (this.touchAfterburner) {
+      afterburner = true;
+      throttleDelta += 1;
+      this.activeSource = 'touch';
+    }
     if (this.touchAirbrake) {
       airbrake = true;
+    }
+    if (this.touchCannonHold) {
+      fireCannon = true;
+      this.activeSource = 'touch';
     }
 
     const nowMs = performance.now();
@@ -493,7 +663,8 @@ export class InputManager {
         gp.axes[m.rollAxis] ?? 0,
         this.settings.axisCenterOffsets[m.rollAxis] || 0
       );
-      const gpPitch = this.processAxis(
+      // Standard W3C gamepad axis 1 is -1 when pushed UP => negate so UP = +pitch (CLIMB)!
+      const gpPitchUp = -this.processAxis(
         gp.axes[m.pitchAxis] ?? 0,
         this.settings.axisCenterOffsets[m.pitchAxis] || 0
       );
@@ -509,7 +680,7 @@ export class InputManager {
 
       if (!inMenu) {
         if (Math.abs(gpYaw) > 0.05) {
-          this.lookAccumX += gpYaw * 0.026;
+          this.lookAccumX += gpYaw * 0.025;
         }
         if (Math.abs(rightStickY) > 0.05) {
           this.lookAccumY += rightStickY * 0.024;
@@ -521,7 +692,7 @@ export class InputManager {
 
       if (
         Math.abs(gpRoll) > 0.02 ||
-        Math.abs(gpPitch) > 0.02 ||
+        Math.abs(gpPitchUp) > 0.02 ||
         Math.abs(gpYaw) > 0.02 ||
         r2Val > 0.05 ||
         l2Val > 0.05
@@ -539,22 +710,20 @@ export class InputManager {
       if (checkJustPressed(m.pauseBtn)) this.oneShotActions.togglePause = true;
 
       if (inMenu) {
-        // FULL CONTROLLER MENU NAVIGATION (hands-free!)
         if (checkJustPressed(12)) menuNav.up = true;
         if (checkJustPressed(13)) menuNav.down = true;
         if (checkJustPressed(14)) menuNav.left = true;
         if (checkJustPressed(15)) menuNav.right = true;
-        if (checkJustPressed(m.gearBtn)) menuNav.confirm = true; // Cross / A
-        if (checkJustPressed(m.resetBtn)) menuNav.back = true;   // Circle / B
-        if (checkJustPressed(m.cameraBtn)) menuNav.prevTab = true; // L1
-        if (checkJustPressed(m.weatherBtn)) menuNav.nextTab = true; // R1
+        if (checkJustPressed(m.gearBtn)) menuNav.confirm = true;
+        if (checkJustPressed(m.flareBtn)) menuNav.back = true;
+        if (checkJustPressed(m.cameraBtn)) menuNav.prevTab = true;
+        if (checkJustPressed(m.fireMissileBtn)) menuNav.nextTab = true;
 
-        // Left stick navigation with clean repeat cooldown
         if (nowMs > this.stickNavCooldown) {
-          if (gpPitch < -0.58) {
+          if (gpPitchUp > 0.58) {
             menuNav.up = true;
             this.stickNavCooldown = nowMs + 210;
-          } else if (gpPitch > 0.58) {
+          } else if (gpPitchUp < -0.58) {
             menuNav.down = true;
             this.stickNavCooldown = nowMs + 210;
           } else if (gpRoll < -0.58) {
@@ -566,27 +735,32 @@ export class InputManager {
           }
         }
       } else {
-        // FULL IN-FLIGHT CONTROLLER COMMANDS
         roll += gpRoll;
-        pitch += gpPitch;
+        pitch += gpPitchUp;
         yaw += gpYaw;
-        throttleDelta += (r2Val - l2Val) * 1.18;
+        throttleDelta += (r2Val - l2Val) * 1.25;
 
-        if (gp.buttons[m.airbrakeBtn]?.pressed) {
+        if (r2Val > 0.88 || gp.buttons[m.afterburnerBtn]?.pressed) {
+          afterburner = true;
+        }
+        if (l2Val > 0.72) {
           airbrake = true;
         }
+        if (gp.buttons[m.fireCannonBtn]?.pressed) {
+          fireCannon = true;
+        }
 
-        if (checkJustPressed(m.cameraBtn)) this.oneShotActions.switchCamera = true;    // L1 -> Camera
-        if (checkJustPressed(m.weatherBtn)) this.oneShotActions.cycleWeather = true;   // R1 -> Weather
-        if (checkJustPressed(m.timeBtn)) this.oneShotActions.cycleTime = true;         // Triangle/Y -> Time
-        if (checkJustPressed(m.gearBtn)) this.oneShotActions.toggleGear = true;        // Cross/A -> Gear
-        if (checkJustPressed(m.resetBtn)) this.oneShotActions.resetAircraft = true;    // Circle/B -> Reset
-        if (checkJustPressed(m.hudBtn)) this.oneShotActions.cycleHud = true;           // Share/Select -> HUD
-        if (checkJustPressed(m.zoomBtn)) this.oneShotActions.toggleZoom = true;        // R3 -> Camera Zoom
-        if (checkJustPressed(12)) this.oneShotActions.cycleTime = true;                // D-Pad Up -> Time
-        if (checkJustPressed(13)) this.oneShotActions.cycleWeather = true;             // D-Pad Down -> Weather
-        if (checkJustPressed(14)) this.oneShotActions.cycleAircraft = true;            // D-Pad Left -> Aircraft
-        if (checkJustPressed(15)) this.oneShotActions.cycleHud = true;                 // D-Pad Right -> HUD
+        if (checkJustPressed(m.fireMissileBtn)) this.oneShotActions.fireMissile = true;
+        if (checkJustPressed(m.flareBtn)) this.oneShotActions.deployFlare = true;
+        if (checkJustPressed(m.cameraBtn)) this.oneShotActions.switchCamera = true;
+        if (checkJustPressed(m.weatherBtn)) this.oneShotActions.cycleWeather = true;
+        if (checkJustPressed(m.timeBtn)) this.oneShotActions.cycleTime = true;
+        if (checkJustPressed(m.gearBtn)) this.oneShotActions.toggleGear = true;
+        if (checkJustPressed(m.resetBtn)) this.oneShotActions.toggleMap = true;
+        if (checkJustPressed(m.hudBtn)) this.oneShotActions.cycleHud = true;
+        if (checkJustPressed(m.zoomBtn)) this.oneShotActions.toggleZoom = true;
+        if (checkJustPressed(12)) this.oneShotActions.cycleTime = true;
+        if (checkJustPressed(14)) this.oneShotActions.cycleAircraft = true;
       }
 
       for (let b = 0; b < gp.buttons.length; b++) {
@@ -594,8 +768,15 @@ export class InputManager {
       }
     }
 
+    pitch *= this.settings.pitchSensitivity ?? 1.0;
+    roll *= this.settings.rollSensitivity ?? 1.0;
+    yaw *= this.settings.yawSensitivity ?? 1.0;
+
     if (this.settings.invertPitch) {
       pitch = -pitch;
+    }
+    if (this.settings.invertRoll) {
+      roll = -roll;
     }
 
     const out: ControlInputs = {
@@ -604,13 +785,24 @@ export class InputManager {
       yaw: clamp(yaw, -1, 1),
       throttleDelta: clamp(throttleDelta, -1, 1),
       throttleDirect,
+      afterburner,
       airbrake,
+      fireMissile: this.oneShotActions.fireMissile,
+      fireCannon,
+      deployFlare: this.oneShotActions.deployFlare,
+      barrelRollDir,
+      cycleFlaps: this.oneShotActions.cycleFlaps,
+      toggleParkingBrake: this.oneShotActions.toggleParkingBrake,
+      toggleAutopilot: this.oneShotActions.toggleAutopilot,
+      trimDelta,
+      toggleDiagnostics: this.oneShotActions.toggleDiagnostics,
       toggleGear: this.oneShotActions.toggleGear,
       switchCamera: this.oneShotActions.switchCamera,
       cycleWeather: this.oneShotActions.cycleWeather,
       cycleTime: this.oneShotActions.cycleTime,
       cycleAircraft: this.oneShotActions.cycleAircraft,
       toggleZoom: this.oneShotActions.toggleZoom,
+      toggleMap: this.oneShotActions.toggleMap,
       resetAircraft: this.oneShotActions.resetAircraft,
       togglePause: this.oneShotActions.togglePause,
       lookDeltaX: this.lookAccumX,
@@ -619,12 +811,19 @@ export class InputManager {
       menuNav,
     };
 
+    this.oneShotActions.fireMissile = false;
+    this.oneShotActions.deployFlare = false;
+    this.oneShotActions.cycleFlaps = false;
+    this.oneShotActions.toggleParkingBrake = false;
+    this.oneShotActions.toggleAutopilot = false;
+    this.oneShotActions.toggleDiagnostics = false;
     this.oneShotActions.toggleGear = false;
     this.oneShotActions.switchCamera = false;
     this.oneShotActions.cycleWeather = false;
     this.oneShotActions.cycleTime = false;
     this.oneShotActions.cycleAircraft = false;
     this.oneShotActions.toggleZoom = false;
+    this.oneShotActions.toggleMap = false;
     this.oneShotActions.resetAircraft = false;
     this.oneShotActions.togglePause = false;
     this.lookAccumX = 0;
@@ -634,15 +833,47 @@ export class InputManager {
     return out;
   }
 
-  /** v3: human label for the gamepad button bound to an action */
   public getGamepadButtonLabel(action: keyof ControllerMapping): string {
     const idx = this.settings.mapping[action];
-    const labels: Record<number, string> = {0:'✕',1:'○',2:'□',3:'△',4:'L1',5:'R1',6:'L2',7:'R2',8:'Share',9:'Options',10:'L3',11:'R3',12:'D↑',13:'D↓',14:'D←',15:'D→'};
+    const labels: Record<number, string> = {
+      0: '✕',
+      1: '○',
+      2: '□',
+      3: '△',
+      4: 'L1',
+      5: 'R1',
+      6: 'L2',
+      7: 'R2',
+      8: 'Map',
+      9: 'Opt',
+      10: 'L3',
+      11: 'R3',
+      12: 'D↑',
+      13: 'D↓',
+      14: 'D←',
+      15: 'D→',
+    };
     return labels[idx] ?? `B${idx}`;
   }
+
   public getActionGamepadLabel(action: string): string {
-    const map: Record<string, keyof ControllerMapping> = { camera:'cameraBtn', weather:'weatherBtn', time:'timeBtn', gear:'gearBtn', airbrake:'airbrakeBtn', reset:'resetBtn', pause:'pauseBtn', hud:'hudBtn', zoom:'zoomBtn' };
-    const k = map[action]; return k ? this.getGamepadButtonLabel(k) : '';
+    const map: Record<string, keyof ControllerMapping> = {
+      missile: 'fireMissileBtn',
+      cannon: 'fireCannonBtn',
+      flare: 'flareBtn',
+      afterburner: 'afterburnerBtn',
+      camera: 'cameraBtn',
+      weather: 'weatherBtn',
+      time: 'timeBtn',
+      gear: 'gearBtn',
+      airbrake: 'airbrakeBtn',
+      reset: 'resetBtn',
+      pause: 'pauseBtn',
+      hud: 'hudBtn',
+      zoom: 'zoomBtn',
+    };
+    const k = map[action];
+    return k ? this.getGamepadButtonLabel(k) : '';
   }
 
   public isGamepadConnected(): boolean {
