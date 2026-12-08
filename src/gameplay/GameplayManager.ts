@@ -13,6 +13,12 @@ import { ISLAND_AIRBASES, TerrainSystem } from '../world/TerrainSystem';
 
 export type MissionCategory = 'training' | 'civil' | 'special' | 'combat';
 
+const SURVIVAL_BEST_KEY = 'dream_flight_survival_best_v1';
+/** Fictional carrier designation shown to the player in banners/HUD. The
+ * world registry still carries its own ICAO code; navTargetIcao is mapped to
+ * this display code for carrier destinations (see setSelectedDestination). */
+const CARRIER_DISPLAY_CODE = 'DFC-01';
+
 export interface MissionDef {
   id: string;
   category: MissionCategory;
@@ -34,7 +40,8 @@ export interface MissionDef {
     | 'rescue_skim'
     | 'mach_sprint'
     | 'combat_kills'
-    | 'combat_then_carrier';
+    | 'combat_then_carrier'
+    | 'survival_waves';
   targetKills?: number;
   combatScenario?: 'air_intercept' | 'canyon_sead' | 'ace_furball';
   timeLimitSec?: number;
@@ -89,7 +96,7 @@ export const MISSIONS: MissionDef[] = [
     difficulty: 'Veteran',
     title: 'Bengal–Fuji Commercial Charter',
     briefing:
-      'Command a B737-900 Dreamliner passenger flight from Bangladesh (VGCB) across the northeast sea to Suruga Mount Fuji Airbase (RJFJ, Japan).',
+      'Command a B787-9 Dreamliner passenger flight from Bangladesh (VGCB) across the northeast sea to Suruga Mount Fuji Airbase (RJFJ, Japan).',
     objective: 'Depart VGCB, navigate NE to Japan & land safely on RJFJ Runway 09',
     recommendedAircraft: 'airliner',
     weather: 'ghibli_cumulus',
@@ -148,7 +155,7 @@ export const MISSIONS: MissionDef[] = [
     difficulty: 'Veteran',
     title: 'Kauai Storm Search & Rescue',
     briefing:
-      'A vessel is stranded off Kauai (PHLI) during a Pacific thunderstorm! Fly below 260 ft over the coastal distress beacon, then land at Barking Sands (PHLI).',
+      'A vessel is stranded off Kauai (PHLI) during a Pacific thunderstorm! Fly below 260 ft over the coastal distress beacon, then land at Lihue (PHLI).',
     objective: 'Low-pass the Kauai distress zone (< 260 ft AGL), then land at PHLI',
     recommendedAircraft: 'skyhawk',
     weather: 'thunderstorm',
@@ -163,8 +170,8 @@ export const MISSIONS: MissionDef[] = [
     difficulty: 'Ace',
     title: 'Supersonic Archipelago Mach Sprint',
     briefing:
-      'Full afterburners! Blast past Carrier CVN-78 and reach Mount Fuji Airspace (RJFJ) in under 95 seconds!',
-    objective: 'Overfly CVN-78 and reach RJFJ airspace within 95 seconds',
+      'Full afterburners! Blast past Sky Carrier DFC-01 and reach Mount Fuji Airspace (RJFJ) in under 95 seconds!',
+    objective: 'Overfly DFC-01 and reach RJFJ airspace within 95 seconds',
     recommendedAircraft: 'felon',
     weather: 'clear',
     departureBase: 'vgcb',
@@ -179,7 +186,7 @@ export const MISSIONS: MissionDef[] = [
     difficulty: 'Cadet',
     title: 'Operation Bengal Shield · Air Intercept',
     briefing:
-      "Three hostile fighters and recon drones have entered Cox's Bazar coastal airspace. Lock on with guided missiles (F / MSL) or 20mm rotary cannon (Space / GUN) and splash all 3 bogeys!",
+      "Three hostile fighters and recon drones have entered Cox's Bazar coastal airspace. Lock on with Seeker missiles (F / MSL) or pulse cannon (Space / GUN) and splash all 3 bogeys!",
     objective: 'Intercept and destroy all 3 hostile aircraft off VGCB coast',
     recommendedAircraft: 'viper',
     weather: 'ghibli_cumulus',
@@ -193,10 +200,10 @@ export const MISSIONS: MissionDef[] = [
     id: 'cmb_red_canyon',
     category: 'combat',
     difficulty: 'Veteran',
-    title: 'Operation Red Mesa · Canyon Radar Strike',
+    title: 'Operation Ember Mesa · Canyon Radar Strike',
     briefing:
-      'Strike 4 hostile Radar & SAM installations fortified across Red Mesa Island (OYSQ). Use lock-on missiles and terrain masking through the crimson canyons!',
-    objective: 'Destroy all 4 Radar & SAM installations on Red Mesa Island (OYSQ)',
+      'Strike 4 hostile Radar & SAM installations fortified across Ember Mesa Island (OYSQ). Use lock-on missiles and terrain masking through the crimson canyons!',
+    objective: 'Destroy all 4 Radar & SAM installations on Ember Mesa Island (OYSQ)',
     recommendedAircraft: 'raptor',
     weather: 'desert_thermal',
     departureBase: 'oysq',
@@ -211,8 +218,8 @@ export const MISSIONS: MissionDef[] = [
     difficulty: 'Ace',
     title: 'Operation Apex Sky · Ace Furball & Carrier Trap',
     briefing:
-      'Engage 4 elite Crimson Ace interceptors over the central bay, pop flares (X) against incoming missiles, then execute an arrested carrier deck landing on USS Ford (CVN-78)!',
-    objective: 'Splash all 4 Crimson Aces, then trap on Aircraft Carrier CVN-78',
+      'Engage 4 elite Crimson Ace interceptors over the central bay, pop flares (X) against incoming missiles, then execute an arrested carrier deck landing on Sky Carrier DFC-01!',
+    objective: 'Splash all 4 Crimson Aces, then trap on Sky Carrier DFC-01',
     recommendedAircraft: 'raptor',
     weather: 'ghibli_cumulus',
     departureBase: 'cvn78',
@@ -221,6 +228,20 @@ export const MISSIONS: MissionDef[] = [
     kind: 'combat_then_carrier',
     targetKills: 4,
     combatScenario: 'ace_furball',
+  },
+  {
+    id: 'survival_endless',
+    category: 'combat',
+    difficulty: 'Ace',
+    title: 'Endless Sky Survival',
+    briefing:
+      'No finish line — just waves. Hostile fighters keep coming over the central bay, faster and more numerous every wave. Splash them with Seeker missiles (F / MSL) or pulse cannon (Space / GUN), watch your hull, and see how many waves you can survive.',
+    objective: 'Survive escalating fighter waves — splash as many as you can',
+    recommendedAircraft: 'raptor',
+    weather: 'ghibli_cumulus',
+    departureBase: 'vgcb',
+    airborneStart: true,
+    kind: 'survival_waves',
   },
 ];
 
@@ -244,6 +265,7 @@ export interface GameplayStatus {
   missionFailed?: boolean;
   missionScore?: number;
   missionTimerSec?: number;
+  survivalWave?: number;
 }
 
 export const GAMEPLAY_MODE_INFO: Record<
@@ -252,11 +274,11 @@ export const GAMEPLAY_MODE_INFO: Record<
 > = {
   free_flight: {
     title: 'Free Flight & Archipelago',
-    subtitle: 'Depart from any of the 6 real-Earth islands or Carrier CVN-78 and fly anywhere',
+    subtitle: 'Depart from any of the 6 islands or Sky Carrier DFC-01 and fly anywhere',
   },
   missions: {
     title: 'Campaign & Operations',
-    subtitle: '12 missions: Flight Training, B737 Airline Routes, Emergency Rescues & Fighter Combat',
+    subtitle: '13 missions: Flight Training, Airline Routes, Emergency Rescues, Fighter Combat & Endless Survival',
   },
   combat_patrol: {
     title: 'Fighter Air Superiority',
@@ -268,7 +290,7 @@ export const GAMEPLAY_MODE_INFO: Record<
   },
   landing_challenge: {
     title: 'Precision Approach & Carrier Trap',
-    subtitle: 'Final approach landing evaluation on island runways or Carrier CVN-78',
+    subtitle: 'Final approach landing evaluation on island runways or Sky Carrier DFC-01',
   },
 };
 
@@ -286,6 +308,14 @@ export class GameplayManager {
   private missionFailed = false;
   private missionTimer = 0;
   private missionScore = 0;
+
+  // Endless Survival run state
+  private survivalWave = 0;
+  private survivalWaveStartKills = 0;
+  private survivalWaveSize = 0;
+  /** CombatSystem reference captured in startMode (update() only receives the
+   * HUD snapshot, so wave spawning goes through this). */
+  private combatRef: CombatSystem | null = null;
 
   private navTargetPos: THREE.Vector3 | null = null;
   private navTargetLabel = 'RJFJ · Mount Fuji';
@@ -339,8 +369,37 @@ export class GameplayManager {
     const ab = ISLAND_AIRBASES.find((a) => a.id === id) || ISLAND_AIRBASES[1];
     this.navTargetPos = ab.runwayCenter.clone();
     this.navTargetLabel = `${ab.icao} · ${ab.name}`;
-    this.navTargetIcao = ab.icao;
+    this.navTargetIcao = ab.isCarrier ? CARRIER_DISPLAY_CODE : ab.icao;
     physics?.setNavTarget(this.navTargetPos);
+  }
+
+  /** Best Endless Survival run, persisted locally (separate from the pilot
+   * profile so a corrupted profile never loses it). Returns null if no run
+   * has been recorded yet. */
+  public getSurvivalBest(): { wave: number; score: number } | null {
+    try {
+      const raw = localStorage.getItem(SURVIVAL_BEST_KEY);
+      if (!raw) return null;
+      const p = JSON.parse(raw) as { wave?: number; score?: number };
+      if (typeof p.wave !== 'number' || typeof p.score !== 'number') return null;
+      return { wave: p.wave, score: p.score };
+    } catch {
+      return null;
+    }
+  }
+
+  private recordSurvivalBest(): void {
+    const best = this.getSurvivalBest();
+    if (!best || this.missionScore > best.score) {
+      try {
+        localStorage.setItem(
+          SURVIVAL_BEST_KEY,
+          JSON.stringify({ wave: this.survivalWave, score: this.missionScore })
+        );
+      } catch {
+        // Storage unavailable — best score simply isn't kept
+      }
+    }
   }
 
   public setFreeFlightAirborneStart(airborne: boolean): void {
@@ -368,6 +427,7 @@ export class GameplayManager {
     onChime?: () => void
   ): void {
     this.mode = mode;
+    this.combatRef = combat;
     this.missionStage = 0;
     this.missionDone = false;
     this.missionFailed = false;
@@ -389,6 +449,12 @@ export class GameplayManager {
         combat.spawnMissionScenario(m.combatScenario, (x, z) =>
           terrain.getTerrainHeight(x, z)
         );
+      } else if (m.kind === 'survival_waves') {
+        combat.resetMissionKills();
+        this.survivalWave = 1;
+        this.survivalWaveStartKills = 0;
+        this.survivalWaveSize = 3;
+        combat.spawnSurvivalWave(1);
       }
 
       const dep = terrain.getAirbaseById(m.departureBase);
@@ -450,7 +516,7 @@ export class GameplayManager {
         physics.setEngineFailure(true);
       }
       this.prevOnGround = spawn.onGround;
-      this.showBanner(`OP ${this.activeMissionIdx + 1}: ${m.title}`, m.objective, 6.5);
+      this.showBanner(`Mission ${this.activeMissionIdx + 1}: ${m.title}`, m.objective, 6.5);
     } else if (mode === 'combat_patrol') {
       combat.spawnMissionScenario('ace_furball', (x, z) => terrain.getTerrainHeight(x, z));
       const dep = terrain.getAirbaseById(this.selectedDepartureId);
@@ -468,7 +534,7 @@ export class GameplayManager {
       this.prevOnGround = false;
       this.showBanner(
         'Air Superiority Patrol',
-        'Hostile interceptors active in Central Bay — lock on with missiles (F) or cannon (Space)'
+        'Hostile interceptors active in Central Bay — lock on with Seeker missiles (F) or pulse cannon (Space)'
       );
     } else if (mode === 'landing_challenge') {
       spawn = terrain.getRunwaySpawnPoint(this.selectedDepartureId, true);
@@ -559,14 +625,14 @@ export class GameplayManager {
       this.lastAirborneVsFpm = telemetry.verticalSpeedFpm;
     }
 
-    // Evaluate Runway / Carrier / Highway Touchdown Quality on ANY of the 6 Islands or CVN-78!
+    // Evaluate Runway / Carrier / Highway Touchdown Quality on ANY of the 6 Islands or Sky Carrier DFC-01!
     if (telemetry.onGround && !this.prevOnGround && !telemetry.crashed) {
       const sinkFpm = Math.round(Math.abs(this.lastAirborneVsFpm));
       const nearest = terrain.findNearestAirbase(telemetry.position.x, telemetry.position.z);
       if (telemetry.surfaceType === 'carrier') {
-        this.landingSummary = `Carrier Arrested Trap · CVN-78 (-${sinkFpm} fpm)`;
+        this.landingSummary = `Carrier Arrested Trap · DFC-01 (-${sinkFpm} fpm)`;
         this.showBanner(
-          '3-WIRE CARRIER TRAP · CVN-78!',
+          '3-WIRE CARRIER TRAP · DFC-01!',
           `Touchdown sink rate: -${sinkFpm} fpm · Tailhook engaged`,
           6.0
         );
@@ -620,14 +686,45 @@ export class GameplayManager {
 
         if (telemetry.crashed) {
           this.missionFailed = true;
-          this.showBanner('MISSION FAILED', 'Aircraft lost — press Reset or reopen Missions to retry', 7);
+          if (m.kind === 'survival_waves') {
+            this.missionScore =
+              combatSnap.missionKills * 100 + (this.survivalWave - 1) * 250;
+            this.recordSurvivalBest();
+            this.showBanner(
+              'Survival Run Over',
+              `Wave ${this.survivalWave} · ${combatSnap.missionKills} splashed · Score ${this.missionScore}`,
+              8
+            );
+          } else {
+            this.showBanner('Mission Failed', 'Aircraft lost — press Reset or reopen Missions to retry', 7);
+          }
         } else if (m.timeLimitSec && this.missionTimer > m.timeLimitSec) {
           this.missionFailed = true;
-          this.showBanner('MISSION FAILED · TIME EXPIRED', 'Engage full afterburner and retry sprint', 7);
+          this.showBanner('Mission Failed · Time Expired', 'Engage full afterburner and retry sprint', 7);
         } else {
           let complete = false;
 
-          if (m.kind === 'takeoff') {
+          if (m.kind === 'survival_waves') {
+            // Endless mode: live score + wave progression. Never "completes".
+            this.missionScore =
+              combatSnap.missionKills * 100 + (this.survivalWave - 1) * 250;
+            const killsThisWave = combatSnap.missionKills - this.survivalWaveStartKills;
+            if (killsThisWave >= this.survivalWaveSize) {
+              this.survivalWave++;
+              this.survivalWaveStartKills = combatSnap.missionKills;
+              this.survivalWaveSize = Math.min(2 + this.survivalWave, 8);
+              this.missionScore =
+                combatSnap.missionKills * 100 + (this.survivalWave - 1) * 250;
+              this.recordSurvivalBest();
+              this.combatRef?.spawnSurvivalWave(this.survivalWave);
+              this.showBanner(
+                `Wave ${this.survivalWave} Inbound!`,
+                `${this.survivalWaveSize} hostiles approaching — stay sharp`,
+                5
+              );
+              onMilestone?.();
+            }
+          } else if (m.kind === 'takeoff') {
             complete = !telemetry.onGround && !telemetry.gearDown && telemetry.altitudeFt >= 1800;
           } else if (m.kind === 'landing') {
             complete =
@@ -658,7 +755,7 @@ export class GameplayManager {
                 this.setSelectedDestination('phli');
                 this.showBanner(
                   'Survivors Located!',
-                  'Coordinates relayed — now land safely at Barking Sands (PHLI)',
+                  'Coordinates relayed — now land safely at Lihue (PHLI)',
                   6
                 );
                 onMilestone?.();
@@ -675,8 +772,8 @@ export class GameplayManager {
             const rjfj = terrain.getAirbaseById('rjfj');
             if (this.missionStage === 0) {
               this.navTargetPos = cvn.runwayCenter.clone();
-              this.navTargetIcao = 'CVN-78';
-              this.navTargetLabel = 'CVN-78 · Carrier Checkpoint';
+              this.navTargetIcao = CARRIER_DISPLAY_CODE;
+              this.navTargetLabel = 'DFC-01 · Carrier Checkpoint';
               if (
                 Math.hypot(
                   telemetry.position.x - cvn.centerX,
@@ -685,7 +782,7 @@ export class GameplayManager {
               ) {
                 this.missionStage = 1;
                 this.setSelectedDestination('rjfj');
-                this.showBanner('CVN-78 Passed!', 'Sprint northeast to Mount Fuji Airspace (RJFJ)!', 5);
+                this.showBanner('DFC-01 Passed!', 'Sprint northeast to Mount Fuji Airspace (RJFJ)!', 5);
               }
             } else if (this.missionStage === 1) {
               complete =
@@ -701,8 +798,8 @@ export class GameplayManager {
               this.missionStage = 1;
               this.setSelectedDestination('cvn78');
               this.showBanner(
-                'Airspace Cleared · RTB Carrier CVN-78!',
-                'All Crimson Aces splashed — trap on USS Ford (CVN-78) flight deck!',
+                'Airspace Cleared · RTB Sky Carrier DFC-01!',
+                'All Crimson Aces splashed — trap on Sky Carrier DFC-01 flight deck!',
                 6.5
               );
               onMilestone?.();
@@ -720,7 +817,7 @@ export class GameplayManager {
             const speedBonus = Math.max(0, Math.round(400 - this.missionTimer * 1.5));
             this.missionScore = 1000 + healthBonus + speedBonus;
             this.showBanner(
-              `OPERATION COMPLETE · SCORE ${this.missionScore}`,
+              `Mission Complete · Score ${this.missionScore}`,
               `${m.title} accomplished! Open Operations menu for next sortie.`,
               8.0
             );
@@ -739,6 +836,7 @@ export class GameplayManager {
         missionFailed: this.missionFailed,
         missionScore: this.missionScore,
         missionTimerSec: Math.round(this.missionTimer),
+        ...(m.kind === 'survival_waves' ? { survivalWave: this.survivalWave } : {}),
       };
     }
 

@@ -889,6 +889,28 @@ export class FlightPhysics {
 
       pitchRateCmd = pitchAuthority + t.elevatorTrim * 0.25;
 
+      // Assisted trim (Assisted mode + autoTrim option only): with the stick
+      // centred, wings near level and no stall, the FBW slowly re-trims for
+      // hands-off level flight. elevatorTrim acts as a pitch-rate offset
+      // (x0.25 rad/s per unit), so the level-holding trim is -pitch*3.6,
+      // eased in at 0.25/s so it never fights the pilot. Frozen while the
+      // pilot is pitching, banked, stalling, on autopilot or on the ground.
+      // Realistic keeps fully manual trim; Arcade already has auto-level.
+      if (
+        isAssisted &&
+        this.options.autoTrim &&
+        !t.onGround &&
+        !t.autopilot.enabled &&
+        !t.stalling &&
+        Math.abs(cmdPitchIn) < 0.06 &&
+        Math.abs(currentBankRad) < 0.15 &&
+        Math.abs(currentPitchRad) > 0.02
+      ) {
+        const targetTrim = clamp(-currentPitchRad * 3.6, -1, 1);
+        const trimStep = clamp(targetTrim - t.elevatorTrim, -0.25 * dt, 0.25 * dt);
+        t.elevatorTrim = clamp(t.elevatorTrim + trimStep, -1, 1);
+      }
+
       // Coordinated banked turn heading rotation around World Up
       if (this.options.coordinatedTurnAssist || isArcade) {
         const effSpeed = Math.max(this.aeroTrueAirspeed, 32);
@@ -1194,7 +1216,7 @@ export class FlightPhysics {
           t.velocity.z = uz * forwardSpeed + lateralZ * (1 - lateralGrip);
         }
 
-        // Rolling resistance, wheel brakes, parking brake & Carrier CVN-78 arrestor wire!
+        // Rolling resistance, wheel brakes, parking brake & Sky Carrier DFC-01 arrestor wire!
         const braking = t.airbrakeActive || t.parkingBrake || t.throttle < 0.08;
         let frictionMu =
           surfKind === 'runway' || surfKind === 'carrier'
@@ -1209,7 +1231,7 @@ export class FlightPhysics {
                 ? 0.68
                 : 0.16;
 
-        // Carrier tailhook arrestor wire trap when throttle reduced on CVN-78 flight deck!
+        // Carrier tailhook arrestor wire trap when throttle reduced on DFC-01 flight deck!
         let arrestorDecel = 0;
         if (surfKind === 'carrier' && t.throttle < 0.6 && !t.afterburnerActive) {
           arrestorDecel = 25.0; // Smooth ~2.5G arrestor cable trap stops fighter in <160m!

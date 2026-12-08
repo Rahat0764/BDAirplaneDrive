@@ -6,7 +6,7 @@ import {
 } from '../aircraft/AircraftModel';
 import { AudioSystem } from '../audio/AudioSystem';
 import { CAMERA_LABELS, CameraSystem } from '../camera/CameraSystem';
-import { InputManager } from '../controls/InputManager';
+import { InputManager, PITCH_CONTROL_LABEL } from '../controls/InputManager';
 import { FlightPhysics } from '../flight/FlightPhysics';
 import {
   GAMEPLAY_MODE_INFO,
@@ -142,7 +142,7 @@ export class UIManager {
   private activeTab: MenuTab = 'operations';
   private hangarCatFilter: 'all' | AircraftCategory = 'all';
   private missionCatFilter: 'all' | MissionCategory = 'all';
-  private hudMode: HudModeId = 'tactical';
+  private hudMode: HudModeId = 'minimal';
   private inMenu = true;
   private hasStartedOnce = false;
   private focusedCardIdx = 0;
@@ -205,7 +205,7 @@ export class UIManager {
     this.menuOverlayEl.classList.remove('hidden');
     this.hudLayerEl.classList.add('hidden');
     this.primaryResumeBtn.textContent =
-      pausedFromFlight || this.hasStartedOnce ? 'Resume Sortie' : 'Launch Sortie';
+      pausedFromFlight || this.hasStartedOnce ? 'Resume Flight' : 'Start Flight';
     this.syncHangarCameraMode();
     this.renderMenuDetail();
   }
@@ -239,18 +239,26 @@ export class UIManager {
   }
 
   public setHudMode(m: HudModeId): void {
-    this.hudMode = HUD_MODES.includes(m) ? m : 'tactical';
+    this.hudMode = HUD_MODES.includes(m) ? m : 'minimal';
+    this.applyHudModeLayout();
+  }
+
+  /** Reflects the HUD mode on the HUD layer so CSS can slim the top bar in
+   * minimal/cinema modes (only essential buttons stay visible). */
+  private applyHudModeLayout(): void {
+    if (this.hudLayerEl) this.hudLayerEl.dataset.hudMode = this.hudMode;
   }
 
   public cycleHudMode(): void {
     const idx = HUD_MODES.indexOf(this.hudMode);
     this.hudMode = HUD_MODES[(idx + 1) % HUD_MODES.length];
+    this.applyHudModeLayout();
     this.hooks.onPersistSettings?.();
     const labels: Record<HudModeId, string> = {
-      tactical: 'HUD: Tactical Fighter Symbology',
-      standard: 'HUD: Civil Aviation Tape Display',
-      minimal: 'HUD: Minimal Telemetry Strip',
-      immersive: 'HUD: Clean Cinema View',
+      tactical: 'HUD: Tactical',
+      standard: 'HUD: Standard',
+      minimal: 'HUD: Minimal',
+      immersive: 'HUD: Cinema',
     };
     this.showToast(labels[this.hudMode], 'eye');
   }
@@ -378,34 +386,34 @@ export class UIManager {
       <div class="menu-overlay" id="menu-overlay">
         <div class="menu-sidebar">
           <div>
-            <div class="brand-eyebrow">MULTI-ISLAND FLIGHT SIMULATOR</div>
+            <div class="brand-eyebrow">GHIBLI-SUNLIT 3D AVIATION</div>
             <h1 class="brand-title">DREAM FLIGHT</h1>
             <p class="brand-subtitle">
-              Real-Earth SRTM islands, supersonic Fly-By-Wire fighters, commercial jets &amp; dynamic weather.
+              Sunlit island skies, soft clouds &amp; gentle flying — fighters, airliners &amp; island hoppers.
             </p>
           </div>
 
           <div class="cta-row">
-            <button class="primary-btn" id="btn-start-resume">Launch Sortie</button>
+            <button class="primary-btn" id="btn-start-resume">Start Flight</button>
             <button class="fs-cta-btn" id="btn-menu-fs-inline" title="Fullscreen Landscape">
               ${iconSvg('fullscreen', 13)}<span>Full</span>
             </button>
           </div>
 
           <div class="menu-nav-list" id="menu-tabs">
-            <button class="nav-tab-btn active" data-tab="operations">${iconSvg('plane', 13)}<span>Operations &amp; Missions</span></button>
-            <button class="nav-tab-btn" data-tab="hangar">${iconSvg('sliders', 13)}<span>3D Aircraft Hangar</span></button>
-            <button class="nav-tab-btn" data-tab="map">${iconSvg('map', 13)}<span>Archipelago World Map</span></button>
+            <button class="nav-tab-btn active" data-tab="operations">${iconSvg('plane', 13)}<span>Flights &amp; Missions</span></button>
+            <button class="nav-tab-btn" data-tab="hangar">${iconSvg('sliders', 13)}<span>Aircraft Hangar</span></button>
+            <button class="nav-tab-btn" data-tab="map">${iconSvg('map', 13)}<span>World Map</span></button>
             <button class="nav-tab-btn" data-tab="flight_sys">${iconSvg('crosshair', 13)}<span>Flight Physics &amp; AP</span></button>
             <button class="nav-tab-btn" data-tab="weather">${iconSvg('cloud-sun', 13)}<span>Atmosphere &amp; Weather</span></button>
             <button class="nav-tab-btn" data-tab="controls">${iconSvg('gamepad', 13)}<span>Controls &amp; Input</span></button>
             <button class="nav-tab-btn" data-tab="graphics">${iconSvg('eye', 13)}<span>Graphics &amp; Performance</span></button>
-            <button class="nav-tab-btn" data-tab="logbook">${iconSvg('trophy', 13)}<span>Logbook, Audio &amp; Data</span></button>
+            <button class="nav-tab-btn" data-tab="logbook">${iconSvg('trophy', 13)}<span>Logbook &amp; Audio</span></button>
           </div>
 
           <div class="sidebar-footer">
-            <div id="sidebar-backend-txt">ENGINE: INITIALIZING</div>
-            <div>REAL DEM: 6 REGIONS + CVN-78</div>
+            <div id="sidebar-status-txt">Ready for departure</div>
+            <div>Sunlit skies · Soft clouds · 7 aircraft</div>
             <button class="pill-btn hidden" id="btn-pwa-install">${iconSvg('download', 12)}<span>Install Offline App</span></button>
           </div>
         </div>
@@ -417,8 +425,8 @@ export class UIManager {
       <div class="inflight-map-modal hidden" id="inflight-map-modal">
         <div class="panel-header" style="margin-bottom:4px;padding-bottom:6px">
           <div>
-            <span class="panel-title">TACTICAL ARCHIPELAGO CHART</span>
-            <span class="panel-sub" style="margin-left:10px">Click any airbase to set Direct-To Navigation Route · Drag to Pan · Scroll to Zoom</span>
+            <span class="panel-title">Archipelago Chart</span>
+            <span class="panel-sub" style="margin-left:10px">Tap an airbase to set a Direct-To route · Drag to pan · Scroll to zoom</span>
           </div>
           <div class="pill-row">
             <button class="pill-btn" id="btn-modal-zoom-in">+ Zoom</button>
@@ -432,34 +440,34 @@ export class UIManager {
         </div>
       </div>
 
-      <!-- Collimated Tactical & Aviation HUD -->
+      <!-- HUD -->
       <div class="hud-layer hidden" id="hud-layer">
         <canvas id="hud-canvas"></canvas>
-        <div class="minimap-hitbox" id="minimap-hitbox" title="Open Tactical World Map (M)"></div>
+        <div class="minimap-hitbox" id="minimap-hitbox" title="Open World Map (M)"></div>
 
         <div class="hud-topbar">
           <div class="hud-telemetry-strip" id="hud-top-telemetry">
-            <span id="hud-top-txt">VGCB · 21.08°N 92.16°E · 320 KT · M0.48</span>
+            <span id="hud-top-txt">Dream Flight · ready for takeoff</span>
             <span class="fps-badge" id="hud-fps-txt">60 FPS</span>
           </div>
 
           <div class="hud-btn-strip">
-            <button class="hud-icon-btn" id="btn-hud-map" title="World Map (M)">${iconSvg('map', 13)}<span>MAP</span><span class="control-hint">M</span></button>
+            <button class="hud-icon-btn hud-essential" id="btn-hud-map" title="World Map (M)">${iconSvg('map', 13)}<span>MAP</span><span class="control-hint">M</span></button>
             <button class="hud-icon-btn" id="btn-hud-ap" title="Autopilot (O)"><span>AP</span><span class="control-hint">O</span></button>
             <button class="hud-icon-btn" id="btn-hud-flaps" title="Flaps (L)"><span>FLP 0</span><span class="control-hint">L</span></button>
             <button class="hud-icon-btn" id="btn-hud-gear" title="Landing Gear (G)"><span>GEAR DN</span><span class="control-hint">G</span></button>
-            <button class="hud-icon-btn" id="btn-hud-cam" title="Switch Camera (C)">${iconSvg('camera', 13)}<span class="control-hint">C</span></button>
+            <button class="hud-icon-btn hud-essential" id="btn-hud-cam" title="Switch Camera (C)">${iconSvg('camera', 13)}<span class="control-hint">C</span></button>
             <button class="hud-icon-btn hud-hide-narrow" id="btn-hud-weather" title="Cycle Weather (V)">${iconSvg('cloud-sun', 13)}<span class="control-hint">V</span></button>
             <button class="hud-icon-btn hud-hide-narrow" id="btn-hud-mode" title="HUD Mode (H)">${iconSvg('eye', 13)}<span class="control-hint">H</span></button>
             <button class="hud-icon-btn hud-hide-narrow" id="btn-hud-reset" title="Recover Aircraft">${iconSvg('reset', 13)}</button>
             <button class="hud-icon-btn" id="btn-hud-fs" title="Full Screen">${iconSvg('fullscreen', 13)}</button>
-            <button class="hud-icon-btn" id="btn-hud-pause" title="Command Menu (Esc / P)">${iconSvg('menu', 13)}</button>
+            <button class="hud-icon-btn hud-essential" id="btn-hud-pause" title="Command Menu (Esc / P)">${iconSvg('menu', 13)}</button>
           </div>
         </div>
 
         <div class="diag-overlay hidden" id="diag-overlay"></div>
 
-        <!-- Mobile Multi-Touch Flight & Combat Cockpit -->
+        <!-- Mobile Multi-Touch Flight Cockpit -->
         <div class="touch-controls-wrap" id="touch-wrap">
           <div class="touch-left-cluster">
             <div class="touch-joystick-zone" id="joy-zone">
@@ -479,6 +487,8 @@ export class UIManager {
               <button class="touch-tac-btn gun-btn" id="btn-touch-gun">GUN</button>
               <button class="touch-tac-btn ab-btn" id="btn-touch-ab">THR+</button>
               <button class="touch-tac-btn" id="btn-touch-flr">FLR</button>
+            </div>
+            <div class="touch-flight-row">
               <button class="touch-tac-btn" id="btn-touch-brk">BRK</button>
               <button class="touch-tac-btn" id="btn-touch-cam">CAM</button>
             </div>
@@ -507,6 +517,7 @@ export class UIManager {
     this.pwaInstallBtn = document.getElementById('btn-pwa-install') as HTMLButtonElement;
 
     this.hudLayerEl = document.getElementById('hud-layer')!;
+    this.applyHudModeLayout();
     this.hudCanvas = document.getElementById('hud-canvas') as HTMLCanvasElement;
     this.hudCtx = this.hudCanvas.getContext('2d')!;
     this.hudTopTelemetryEl = document.getElementById('hud-top-txt')!;
@@ -595,11 +606,11 @@ export class UIManager {
       this.input.triggerUiAction('toggleAutopilot');
     });
     this.hudFlapBtn.addEventListener('click', () => {
-      this.audio.playUiChime();
+      this.audio.playServoClunk();
       this.input.triggerUiAction('cycleFlaps');
     });
     this.hudGearBtn.addEventListener('click', () => {
-      this.audio.playUiChime();
+      this.audio.playServoClunk();
       this.input.triggerUiAction('toggleGear');
     });
     document.getElementById('btn-hud-cam')!.addEventListener('click', () => {
@@ -870,7 +881,7 @@ export class UIManager {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Deep maritime chart background
-    ctx.fillStyle = '#061322';
+    ctx.fillStyle = '#0a2038';
     ctx.fillRect(0, 0, w, h);
 
     const scale = (Math.min(w, h) * this.mapZoom) / 46000;
@@ -880,7 +891,7 @@ export class UIManager {
     ];
 
     // Coordinate Grid (5 km tactical grid lines)
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.10)';
+    ctx.strokeStyle = 'rgba(124, 196, 255, 0.10)';
     ctx.lineWidth = 1;
     for (let g = -25000; g <= 25000; g += 5000) {
       const [sx] = toScreen(g, 0);
@@ -895,7 +906,7 @@ export class UIManager {
       ctx.stroke();
     }
 
-    // Biome colors for the 6 Real-Earth Islands
+    // Biome colors for the 6 procedural islands
     const biomeFill: Record<string, string> = {
       tropical_bengal: 'rgba(22, 101, 52, 0.72)',
       volcanic_fuji: 'rgba(51, 65, 85, 0.78)',
@@ -938,17 +949,20 @@ export class UIManager {
       const dx = Math.sin(rad) * rLen * 0.5;
       const dz = -Math.cos(rad) * rLen * 0.5;
 
-      ctx.strokeStyle = ab.isCarrier ? '#facc15' : '#ffffff';
+      ctx.strokeStyle = ab.isCarrier ? '#ffe09e' : '#ffffff';
       ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(rx - dx, rz - dz);
       ctx.lineTo(rx + dx, rz + dz);
       ctx.stroke();
 
-      // ICAO & Country label
-      const isDest = gp.navWaypointIcao === ab.icao;
-      ctx.fillStyle = isDest ? '#38bdf8' : '#e2e8f0';
-      ctx.font = 'bold 11px monospace';
+      // ICAO & Country label (carrier destination may carry the fictional
+      // DFC-01 display code instead of the registry ICAO — see GameplayManager)
+      const isDest =
+        gp.navWaypointIcao === ab.icao ||
+        (ab.isCarrier === true && gp.navWaypointIcao === 'DFC-01');
+      ctx.fillStyle = isDest ? '#7cc4ff' : '#e2e8f0';
+      ctx.font = 'bold 11px Inter, system-ui, sans-serif';
       ctx.fillText(`${ab.icao} · ${ab.country}`, rx + 10, rz - 6);
       ctx.fillStyle = '#94a3b8';
       ctx.font = '10px sans-serif';
@@ -961,7 +975,7 @@ export class UIManager {
       const [wx, wz] = toScreen(gp.navWaypointPos.x, gp.navWaypointPos.z);
       ctx.save();
       ctx.setLineDash([6, 5]);
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = '#7cc4ff';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(px, pz);
@@ -972,7 +986,7 @@ export class UIManager {
 
     // Breadcrumb flight path trail
     if (this.flightBreadcrumb.length > 1) {
-      ctx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
+      ctx.strokeStyle = 'rgba(110, 231, 183, 0.45)';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       for (let i = 0; i < this.flightBreadcrumb.length; i++) {
@@ -987,7 +1001,7 @@ export class UIManager {
     if (combat) {
       for (const c of combat.contacts) {
         const [cx, cz] = toScreen(c.position.x, c.position.z);
-        ctx.fillStyle = c.isFriendly ? '#38bdf8' : '#ef4444';
+        ctx.fillStyle = c.isFriendly ? '#7cc4ff' : '#fda4af';
         ctx.beginPath();
         ctx.arc(cx, cz, 3.4, 0, Math.PI * 2);
         ctx.fill();
@@ -998,7 +1012,7 @@ export class UIManager {
     ctx.save();
     ctx.translate(px, pz);
     ctx.rotate(THREE.MathUtils.degToRad(telem.headingDeg));
-    ctx.fillStyle = '#34d399';
+    ctx.fillStyle = '#6ee7b7';
     ctx.beginPath();
     ctx.moveTo(0, -8);
     ctx.lineTo(6, 7);
@@ -1013,10 +1027,10 @@ export class UIManager {
       gp.navEtaSec !== null
         ? `${Math.floor(gp.navEtaSec / 60)}m ${gp.navEtaSec % 60}s`
         : '--';
-    ctx.fillStyle = 'rgba(6, 14, 24, 0.85)';
+    ctx.fillStyle = 'rgba(9, 22, 46, 0.85)';
     ctx.fillRect(8, h - 28, Math.min(w - 16, 480), 20);
     ctx.fillStyle = '#cbe6ff';
-    ctx.font = '11px monospace';
+    ctx.font = '11px Inter, system-ui, sans-serif';
     ctx.fillText(
       `POS ${telem.latitudeDeg.toFixed(3)}°N ${telem.longitudeDeg.toFixed(3)}°E  |  DEST ${gp.navWaypointIcao} ${(gp.navDistanceM / 1000).toFixed(1)} KM  |  BRG ${String(gp.navBearingDeg).padStart(3, '0')}°  |  ETA ${etaStr}`,
       14,
@@ -1026,8 +1040,10 @@ export class UIManager {
 
   public renderMenuDetail(): void {
     const diag = this.hooks.getDiagnostics();
-    const backendEl = document.getElementById('sidebar-backend-txt');
-    if (backendEl) backendEl.textContent = `BACKEND: ${diag.backendLabel.toUpperCase()}`;
+    const statusEl = document.getElementById('sidebar-status-txt');
+    if (statusEl) {
+      statusEl.textContent = `${MISSIONS.length} missions · 7 aircraft · 6 islands + carrier`;
+    }
 
     if (this.installer.canPromptPwaInstall()) {
       this.pwaInstallBtn.classList.remove('hidden');
@@ -1047,8 +1063,8 @@ export class UIManager {
       this.menuDetailEl.innerHTML = `
         <div class="panel-header">
           <div>
-            <div class="panel-title">FLIGHT OPERATIONS &amp; CAMPAIGN</div>
-            <div class="panel-sub">Configure Free Flight routes across 6 Real-Earth Islands or launch structured Operations</div>
+            <div class="panel-title">Flights &amp; Missions</div>
+            <div class="panel-sub">Free flight across the islands, or fly a structured mission</div>
           </div>
           <div class="pill-row">
             <button class="pill-btn" id="btn-save-flight">Save Current Flight</button>
@@ -1060,7 +1076,7 @@ export class UIManager {
           </div>
         </div>
 
-        <div class="sec-label">1 · SELECT FLIGHT MODE</div>
+        <div class="sec-label">1 · Flight mode</div>
         <div class="card-grid">
           ${(Object.keys(GAMEPLAY_MODE_INFO) as GameplayModeId[])
             .map(
@@ -1077,7 +1093,7 @@ export class UIManager {
             .join('')}
         </div>
 
-        <div class="sec-label">2 · FREE FLIGHT DEPARTURE, DESTINATION &amp; START</div>
+        <div class="sec-label">2 · Free flight departure, destination &amp; start</div>
         <div class="pill-row" style="margin-bottom:8px">
           <button class="pill-btn ${!this.gameplay.isFreeFlightAirborneStart() ? 'active' : ''}" id="btn-start-ground">Runway Takeoff Start</button>
           <button class="pill-btn ${this.gameplay.isFreeFlightAirborneStart() ? 'active' : ''}" id="btn-start-air">Airborne Cruise Start</button>
@@ -1103,7 +1119,7 @@ export class UIManager {
           </div>
         </div>
 
-        <div class="sec-label">3 · CAMPAIGN &amp; SPECIALIZED OPERATIONS (12 MISSIONS)</div>
+        <div class="sec-label">3 · Missions &amp; operations (${MISSIONS.length} total)</div>
         <div class="pill-row" style="margin-bottom:10px">
           ${(['all', 'combat', 'civil', 'training', 'special'] as const)
             .map(
@@ -1117,6 +1133,8 @@ export class UIManager {
             .map(({ m, idx }) => {
               const done = profile.missionsCompleted.includes(m.id);
               const best = profile.bestMissionScores[m.id];
+              const survBest =
+                m.kind === 'survival_waves' ? this.gameplay.getSurvivalBest() : null;
               return `
               <button class="choice-card ${this.gameplay.getActiveMissionIndex() === idx && activeMode === 'missions' ? 'selected' : ''}" data-mission-idx="${idx}">
                 <div class="card-top">
@@ -1124,8 +1142,9 @@ export class UIManager {
                   <span class="card-tag">${done ? `DONE · ${best || ''}` : m.difficulty}</span>
                 </div>
                 <div class="card-desc">${m.briefing}</div>
-                <div style="margin-top:6px;font-family:var(--font-mono);font-size:10px;color:var(--acc-cyan)">
+                <div style="margin-top:6px;font-size:10px;color:var(--acc-cyan)">
                   AIRFRAME: ${AIRCRAFT_SPECS[m.recommendedAircraft].name} · BASE: ${m.departureBase.toUpperCase()}
+                  ${survBest ? ` · BEST: WAVE ${survBest.wave} · SCORE ${survBest.score}` : ''}
                 </div>
               </button>
             `;
@@ -1203,8 +1222,8 @@ export class UIManager {
       this.menuDetailEl.innerHTML = `
         <div class="panel-header">
           <div>
-            <div class="panel-title">3D AIRCRAFT HANGAR</div>
-            <div class="panel-sub">Drag center viewport to orbit 360° · Scroll to zoom</div>
+            <div class="panel-title">Aircraft Hangar</div>
+            <div class="panel-sub">Drag the center view to orbit 360° · Scroll to zoom</div>
           </div>
         </div>
 
@@ -1234,7 +1253,7 @@ export class UIManager {
             .join('')}
         </div>
 
-        <div class="sec-label">LIVERY &amp; CAMOUFLAGE</div>
+        <div class="sec-label">Livery &amp; colours</div>
         <div class="pill-row">
           ${(Object.keys(LIVERY_PALETTES) as LiveryId[])
             .map(
@@ -1282,8 +1301,8 @@ export class UIManager {
       this.menuDetailEl.innerHTML = `
         <div class="panel-header">
           <div>
-            <div class="panel-title">ARCHIPELAGO NAVIGATION CHART (48 × 48 KM)</div>
-            <div class="panel-sub">Click any island airbase to set Navigation Waypoint · Shift+Click to set Departure</div>
+            <div class="panel-title">World Map</div>
+            <div class="panel-sub">Tap an island airbase to set a waypoint · Shift+Tap to set departure</div>
           </div>
           <div class="pill-row">
             <button class="pill-btn" id="btn-tabmap-zin">+ Zoom</button>
@@ -1352,12 +1371,12 @@ export class UIManager {
       this.menuDetailEl.innerHTML = `
         <div class="panel-header">
           <div>
-            <div class="panel-title">FLIGHT PHYSICS, ENVELOPE &amp; AUTOPILOT</div>
-            <div class="panel-sub">6-DOF SI aerodynamics running at 120 Hz fixed-timestep integration</div>
+            <div class="panel-title">Flight Physics &amp; Autopilot</div>
+            <div class="panel-sub">Smooth 6-DOF flight model, running at 120 Hz</div>
           </div>
         </div>
 
-        <div class="sec-label">FLIGHT SIMULATION MODE</div>
+        <div class="sec-label">Flight simulation mode</div>
         <div class="card-grid">
           ${modes
             .map(
@@ -1374,16 +1393,18 @@ export class UIManager {
             .join('')}
         </div>
 
-        <div class="sec-label">AIRCRAFT SYSTEMS &amp; AUTOPILOT</div>
+        <div class="sec-label">Aircraft systems &amp; autopilot</div>
         <div class="pill-row">
           <button class="pill-btn ${t.autopilot.enabled ? 'active' : ''}" id="btn-sys-ap">Autopilot Master [O]: ${t.autopilot.enabled ? 'ON' : 'OFF'}</button>
           <button class="pill-btn ${t.autopilot.navToWaypoint ? 'active' : ''}" id="btn-sys-apnav">AP LNAV Waypoint: ${t.autopilot.navToWaypoint ? 'ON' : 'OFF'}</button>
           <button class="pill-btn" id="btn-sys-flap">Flaps [L]: Stage ${t.flapStage}</button>
           <button class="pill-btn ${t.gearDown ? 'active' : ''}" id="btn-sys-gear">Landing Gear [G]: ${t.gearDown ? 'DOWN' : 'UP'}</button>
+          <button class="pill-btn" id="btn-sys-trim-dn">Trim − [</button>
+          <button class="pill-btn" id="btn-sys-trim-up">Trim + ]</button>
           <button class="pill-btn" id="btn-sys-trim0">Reset Pitch Trim (${t.elevatorTrim.toFixed(2)})</button>
         </div>
 
-        <div class="sec-label">REALISM &amp; SAFETY OPTIONS</div>
+        <div class="sec-label">Realism &amp; safety options</div>
         <div class="pill-row">
           <button class="pill-btn ${opts.collisionDamage ? 'active' : ''}" id="btn-opt-dmg">Collision &amp; Combat Damage: ${opts.collisionDamage ? 'ON' : 'OFF'}</button>
           <button class="pill-btn ${opts.stallSimulation ? 'active' : ''}" id="btn-opt-stall">Stall Aerodynamics: ${opts.stallSimulation ? 'ON' : 'OFF'}</button>
@@ -1408,11 +1429,21 @@ export class UIManager {
         this.renderMenuDetail();
       });
       document.getElementById('btn-sys-flap')!.addEventListener('click', () => {
+        this.audio.playServoClunk();
         this.physics.cycleFlaps();
         this.renderMenuDetail();
       });
       document.getElementById('btn-sys-gear')!.addEventListener('click', () => {
+        this.audio.playServoClunk();
         if (!t.onGround) t.gearDown = !t.gearDown;
+        this.renderMenuDetail();
+      });
+      document.getElementById('btn-sys-trim-dn')!.addEventListener('click', () => {
+        t.elevatorTrim = Math.max(-1, Math.min(1, t.elevatorTrim - 0.05));
+        this.renderMenuDetail();
+      });
+      document.getElementById('btn-sys-trim-up')!.addEventListener('click', () => {
+        t.elevatorTrim = Math.max(-1, Math.min(1, t.elevatorTrim + 0.05));
         this.renderMenuDetail();
       });
       document.getElementById('btn-sys-trim0')!.addEventListener('click', () => {
@@ -1451,12 +1482,12 @@ export class UIManager {
       this.menuDetailEl.innerHTML = `
         <div class="panel-header">
           <div>
-            <div class="panel-title">DYNAMIC WEATHER &amp; 24-HOUR SOLAR CYCLE</div>
-            <div class="panel-sub">4-layer volumetric clouds, thunderstorm lightning, snow squalls &amp; wind shear</div>
+            <div class="panel-title">Weather &amp; Time of Day</div>
+            <div class="panel-sub">Soft clouds, storms, snow squalls &amp; a full 24-hour sky</div>
           </div>
         </div>
 
-        <div class="sec-label">WEATHER SYSTEM</div>
+        <div class="sec-label">Weather</div>
         <div class="card-grid">
           ${WEATHER_ORDER.map((wId) => {
             const w = WEATHER_PRESETS[wId];
@@ -1517,18 +1548,20 @@ export class UIManager {
       this.menuDetailEl.innerHTML = `
         <div class="panel-header">
           <div>
-            <div class="panel-title">FLIGHT CONTROLS, GYROSCOPE &amp; GAMEPAD</div>
-            <div class="panel-sub">Unified Pitch/Roll conventions: W / Up / Stick-Up = Climb · A/D = Bank Left/Right</div>
+            <div class="panel-title">Controls &amp; Input</div>
+            <div class="panel-sub">Stick down / ArrowDown / S = climb · A/D = bank left / right</div>
           </div>
           <button class="pill-btn" id="btn-ctrl-reset">Reset Defaults</button>
         </div>
 
         <div class="pill-row" style="margin-bottom:10px">
-          <button class="pill-btn ${s.invertPitch ? 'active' : ''}" id="btn-inv-pitch">Invert Pitch (Classic Yoke Pull=Climb): ${s.invertPitch ? 'ON' : 'OFF'}</button>
+          <button class="pill-btn ${s.invertPitch ? 'active' : ''}" id="btn-inv-pitch">Invert Pitch: ${s.invertPitch ? 'ON' : 'OFF'}</button>
           <button class="pill-btn ${s.invertRoll ? 'active' : ''}" id="btn-inv-roll">Invert Roll: ${s.invertRoll ? 'ON' : 'OFF'}</button>
           <button class="pill-btn ${s.gyroEnabled ? 'active' : ''}" id="btn-gyro">Mobile Gyroscope Tilt: ${s.gyroEnabled ? 'ON' : 'OFF'}</button>
           <button class="pill-btn ${s.vibrationEnabled ? 'active' : ''}" id="btn-vib">Haptic Rumble: ${s.vibrationEnabled ? 'ON' : 'OFF'}</button>
         </div>
+
+        <div class="ctrl-note">${PITCH_CONTROL_LABEL} — pull the stick (or S / ↓) toward you to climb, push away to dive. Invert Pitch reverses this.</div>
 
         <div class="setting-row"><span>Master Sensitivity (${s.sensitivity.toFixed(2)})</span><input type="range" id="rng-sens" min="0.4" max="1.8" step="0.05" value="${s.sensitivity}" /></div>
         <div class="setting-row"><span>Pitch Sensitivity (${(s.pitchSensitivity ?? 1).toFixed(2)})</span><input type="range" id="rng-psens" min="0.4" max="1.8" step="0.05" value="${s.pitchSensitivity ?? 1}" /></div>
@@ -1536,13 +1569,54 @@ export class UIManager {
         <div class="setting-row"><span>Yaw Sensitivity (${(s.yawSensitivity ?? 1).toFixed(2)})</span><input type="range" id="rng-ysens" min="0.4" max="1.8" step="0.05" value="${s.yawSensitivity ?? 1}" /></div>
         <div class="setting-row"><span>Stick Deadzone (${s.deadzone.toFixed(2)})</span><input type="range" id="rng-dz" min="0.02" max="0.30" step="0.01" value="${s.deadzone}" /></div>
 
-        <div class="sec-label">KEYBOARD &amp; GAMEPAD REFERENCE</div>
-        <div class="spec-bars" style="font-family:var(--font-mono);font-size:11px;color:var(--txt-muted)">
-          <div>PITCH / ROLL: W/S &amp; A/D or Arrow Keys or Left Stick (Alt+A/D = 360° Barrel Roll)</div>
-          <div>THROTTLE / AFTERBURNER THRUSTER: Shift / R (Hold Shift or R2 Full = MAX AB) · Ctrl = Reduce</div>
-          <div>WEAPONS: F / Enter / Right-Click / R1 = Guided Missile · Space / Square = 20mm Cannon · X / Circle = Flares</div>
-          <div>SYSTEMS: G = Gear · L = Flaps · B = Airbrake · O = Autopilot · [ / ] = Trim · M = World Map · C = Camera · F3 = Diagnostics</div>
+        <div class="sec-label">Keyboard</div>
+        <div class="spec-bars">
+          <div class="bind-row"><span class="bind-key">S / ↓ · W / ↑</span><span>Pitch — stick down = climb, stick up = dive (reversed when Invert Pitch is ON)</span></div>
+          <div class="bind-row"><span class="bind-key">A / ← · D / →</span><span>Roll / bank left &amp; right</span></div>
+          <div class="bind-row"><span class="bind-key">Q / E</span><span>Rudder yaw left / right</span></div>
+          <div class="bind-row"><span class="bind-key">Alt + A / D</span><span>360° barrel roll</span></div>
+          <div class="bind-row"><span class="bind-key">Shift / R / =</span><span>Throttle up</span></div>
+          <div class="bind-row"><span class="bind-key">Shift / Tab (hold)</span><span>Afterburner</span></div>
+          <div class="bind-row"><span class="bind-key">Ctrl / −</span><span>Throttle down</span></div>
+          <div class="bind-row"><span class="bind-key">B (hold)</span><span>Airbrake</span></div>
+          <div class="bind-row"><span class="bind-key">Space (hold)</span><span>Pulse cannon</span></div>
+          <div class="bind-row"><span class="bind-key">F / Enter / Right-click</span><span>Seeker missile</span></div>
+          <div class="bind-row"><span class="bind-key">X</span><span>Flares</span></div>
+          <div class="bind-row"><span class="bind-key">G · L · K</span><span>Landing gear · Flaps · Parking brake</span></div>
+          <div class="bind-row"><span class="bind-key">[ / ]</span><span>Pitch trim down / up (keyboard only — see Trim buttons in Flight Physics for touch)</span></div>
+          <div class="bind-row"><span class="bind-key">O · M · C · H</span><span>Autopilot · World map · Camera · HUD mode</span></div>
+          <div class="bind-row"><span class="bind-key">V · T · U · Z</span><span>Weather · Time of day · Next aircraft · Camera zoom</span></div>
+          <div class="bind-row"><span class="bind-key">Backspace / \` · Esc / P · F3 / ;</span><span>Recover aircraft · Menu / pause · Diagnostics</span></div>
+        </div>
+
+        <div class="sec-label">Touch (phone)</div>
+        <div class="spec-bars">
+          <div class="bind-row"><span class="bind-key">Virtual stick</span><span>Drag down = climb, up = dive · left / right = bank</span></div>
+          <div class="bind-row"><span class="bind-key">YAW L / YAW R</span><span>Rudder</span></div>
+          <div class="bind-row"><span class="bind-key">Throttle slider</span><span>Drag up for thrust (top = afterburner)</span></div>
+          <div class="bind-row"><span class="bind-key">THR+ (hold)</span><span>Afterburner (fighters only)</span></div>
+          <div class="bind-row"><span class="bind-key">BRK (hold) · CAM</span><span>Airbrake · Switch camera</span></div>
+          <div class="bind-row"><span class="bind-key">MSL · GUN · FLR</span><span>Seeker missile · Pulse cannon (hold) · Flares</span></div>
+          <div class="bind-row"><span class="bind-key">Trim</span><span>No touch trim binding — use [ / ] or the Trim buttons in Flight Physics</span></div>
+        </div>
+
+        <div class="sec-label">Gamepad</div>
+        <div class="spec-bars">
+          <div class="bind-row"><span class="bind-key">Left stick</span><span>Pitch (down = climb) &amp; roll · Right stick = look around</span></div>
+          <div class="bind-row"><span class="bind-key">R2 · L2</span><span>Throttle up (full pull = afterburner) · Throttle down / airbrake</span></div>
+          <div class="bind-row"><span class="bind-key">R1 · Square / X · Circle / B</span><span>Seeker missile · Pulse cannon · Flares</span></div>
+          <div class="bind-row"><span class="bind-key">L3 (hold)</span><span>Afterburner</span></div>
+          <div class="bind-row"><span class="bind-key">L1 · Cross / A</span><span>Switch camera · Landing gear</span></div>
+          <div class="bind-row"><span class="bind-key">D-Pad ↓ · △ / Y · D-Pad ← · R3</span><span>Weather · Time of day · Next aircraft · Camera zoom</span></div>
+          <div class="bind-row"><span class="bind-key">D-Pad → · Share · Options</span><span>HUD mode · World map · Menu / pause</span></div>
+          <div class="bind-row"><span class="bind-key">In menus</span><span>D-Pad navigates · Cross confirms · Circle goes back · R1 / L1 switch tabs</span></div>
+          <div class="bind-row"><span class="bind-key">Trim</span><span>No gamepad trim binding — use [ / ] or the Trim buttons in Flight Physics</span></div>
           <div style="color:var(--acc-cyan);margin-top:4px">CONTROLLER: ${gp.profileLabel} (${gp.connected ? 'CONNECTED' : 'STANDBY'})</div>
+        </div>
+
+        <div class="sec-label">Gyroscope</div>
+        <div class="spec-bars">
+          <div class="bind-row"><span class="bind-key">Tilt phone</span><span>Top toward you = climb, away = dive · tilt sideways = bank (turn on “Mobile Gyroscope Tilt” above; iPhone asks permission first)</span></div>
         </div>
       `;
 
@@ -1602,13 +1676,13 @@ export class UIManager {
       this.menuDetailEl.innerHTML = `
         <div class="panel-header">
           <div>
-            <div class="panel-title">RENDERING ENGINE &amp; PERFORMANCE</div>
-            <div class="panel-sub">Active Backend: ${diag.backendLabel} · Live ${Math.round(diag.fps)} FPS (${diag.frameTimeMs.toFixed(1)} ms)</div>
+            <div class="panel-title">Graphics &amp; Performance</div>
+            <div class="panel-sub">${diag.backendLabel} · Live ${Math.round(diag.fps)} FPS (${diag.frameTimeMs.toFixed(1)} ms)</div>
           </div>
-          <button class="pill-btn ${this.hooks.isDiagnosticsOpen() ? 'active' : ''}" id="btn-toggle-diag">Dev Diagnostics [F3]: ${this.hooks.isDiagnosticsOpen() ? 'ON' : 'OFF'}</button>
+          <button class="pill-btn ${this.hooks.isDiagnosticsOpen() ? 'active' : ''}" id="btn-toggle-diag">Diagnostics [F3]: ${this.hooks.isDiagnosticsOpen() ? 'ON' : 'OFF'}</button>
         </div>
 
-        <div class="sec-label">GRAPHICS QUALITY PRESET</div>
+        <div class="sec-label">Quality preset</div>
         <div class="card-grid">
           ${presets
             .map(
@@ -1622,7 +1696,7 @@ export class UIManager {
             .join('')}
         </div>
 
-        <div class="sec-label">FRAME-RATE LIMITER</div>
+        <div class="sec-label">Frame-rate limit</div>
         <div class="pill-row">
           ${([30, 45, 60, 90, 120, 0] as FpsLimitOption[])
             .map(
@@ -1664,39 +1738,43 @@ export class UIManager {
       return;
     }
 
-    // LOGBOOK, AUDIO & OPEN-DATA ATTRIBUTION
+    // LOGBOOK & AUDIO
     const prof = this.hooks.getPilotProfile();
     const aud = this.audio.settings;
+    const survBest = this.gameplay.getSurvivalBest();
     this.menuDetailEl.innerHTML = `
       <div class="panel-header">
         <div>
-          <div class="panel-title">PILOT LOGBOOK, SPATIAL AUDIO &amp; ATTRIBUTION</div>
-          <div class="panel-sub">Local career telemetry, multi-bus sound mixer &amp; open geographical data credits</div>
+          <div class="panel-title">Logbook &amp; Audio</div>
+          <div class="panel-sub">Your flights, scores &amp; sound — stored only on this device</div>
         </div>
       </div>
 
-      <div class="sec-label">CAREER FLIGHT STATISTICS</div>
+      <div class="sec-label">Flight statistics</div>
       <div class="card-grid">
-        <div class="choice-card"><div class="card-top"><span class="card-title">${(prof.totalFlightSeconds / 3600).toFixed(2)} HRS</span><span class="card-tag">FLIGHT TIME</span></div><div class="card-desc">Total Distance: ${prof.totalDistanceKm.toFixed(1)} km</div></div>
-        <div class="choice-card"><div class="card-top"><span class="card-title">${prof.successfulLandings} LANDINGS</span><span class="card-tag">BASES: ${prof.airportsVisited.length}/7</span></div><div class="card-desc">Visited: ${prof.airportsVisited.map((x) => x.toUpperCase()).join(', ')}</div></div>
-        <div class="choice-card"><div class="card-top"><span class="card-title">${Math.round(prof.maxSpeedKts)} KTS</span><span class="card-tag">RECORDS</span></div><div class="card-desc">Max Altitude: ${Math.round(prof.maxAltitudeFt).toLocaleString()} ft</div></div>
-        <div class="choice-card"><div class="card-top"><span class="card-title">${prof.totalAerialTargetsDestroyed} SPLASHED</span><span class="card-tag">OPS: ${prof.missionsCompleted.length}/${MISSIONS.length}</span></div><div class="card-desc">Achievements: ${prof.achievements.length > 0 ? prof.achievements.join(' · ') : 'Fly sorties to unlock'}</div></div>
+        <div class="choice-card stat-card"><div class="card-top"><span class="card-title">${(prof.totalFlightSeconds / 3600).toFixed(2)} HRS</span><span class="card-tag">FLIGHT TIME</span></div><div class="card-desc">Total Distance: ${prof.totalDistanceKm.toFixed(1)} km</div></div>
+        <div class="choice-card stat-card"><div class="card-top"><span class="card-title">${prof.successfulLandings} LANDINGS</span><span class="card-tag">BASES: ${prof.airportsVisited.length}/7</span></div><div class="card-desc">Visited: ${prof.airportsVisited.map((x) => x.toUpperCase()).join(', ')}</div></div>
+        <div class="choice-card stat-card"><div class="card-top"><span class="card-title">${Math.round(prof.maxSpeedKts)} KTS</span><span class="card-tag">RECORDS</span></div><div class="card-desc">Max Altitude: ${Math.round(prof.maxAltitudeFt).toLocaleString()} ft</div></div>
+        <div class="choice-card stat-card"><div class="card-top"><span class="card-title">${prof.totalAerialTargetsDestroyed} SPLASHED</span><span class="card-tag">OPS: ${prof.missionsCompleted.length}/${MISSIONS.length}</span></div><div class="card-desc">Achievements: ${prof.achievements.length > 0 ? prof.achievements.join(' · ') : 'Fly sorties to unlock'}</div></div>
+        <div class="choice-card stat-card"><div class="card-top"><span class="card-title">${survBest ? `WAVE ${survBest.wave}` : 'NO RUN YET'}</span><span class="card-tag">SURVIVAL BEST</span></div><div class="card-desc">${survBest ? `Best score: ${survBest.score} · Endless Sky Survival` : 'Fly Endless Sky Survival from Flights & Missions to set a best run'}</div></div>
       </div>
 
-      <div class="sec-label">AUDIO ENGINE MIXER</div>
+      <div class="sec-label">Sound mixer</div>
       <div class="pill-row" style="margin-bottom:8px">
         <button class="pill-btn ${aud.masterEnabled ? 'active' : ''}" id="btn-aud-master">Master Audio: ${aud.masterEnabled ? 'ENABLED' : 'MUTED'}</button>
         <button class="pill-btn ${!aud.musicMuted ? 'active' : ''}" id="btn-aud-mus">Ambient Music: ${aud.musicMuted ? 'OFF' : 'ON'}</button>
       </div>
+      <div class="setting-row"><span>Master Volume</span><input type="range" id="rng-a-master" min="0" max="1" step="0.05" value="${aud.masterVolume ?? 0.9}" /></div>
       <div class="setting-row"><span>Engine &amp; Afterburner</span><input type="range" id="rng-a-eng" min="0" max="1" step="0.05" value="${aud.engineVolume}" /></div>
-      <div class="setting-row"><span>Combat &amp; Ordnance SFX</span><input type="range" id="rng-a-cmb" min="0" max="1" step="0.05" value="${aud.combatVolume}" /></div>
+      <div class="setting-row"><span>Combat SFX</span><input type="range" id="rng-a-cmb" min="0" max="1" step="0.05" value="${aud.combatVolume}" /></div>
+      <div class="setting-row"><span>Cockpit Alerts</span><input type="range" id="rng-a-alert" min="0" max="1" step="0.05" value="${aud.cockpitAlertsVolume ?? 0.6}" /></div>
       <div class="setting-row"><span>Environment, Wind &amp; Thunder</span><input type="range" id="rng-a-amb" min="0" max="1" step="0.05" value="${aud.ambientVolume}" /></div>
-      <div class="setting-row"><span>Music Bus</span><input type="range" id="rng-a-mus" min="0" max="1" step="0.05" value="${aud.musicVolume}" /></div>
+      <div class="setting-row"><span>Music</span><input type="range" id="rng-a-mus" min="0" max="1" step="0.05" value="${aud.musicVolume}" /></div>
 
-      <div class="sec-label">CREDITS &amp; GEOGRAPHICAL DATASET ATTRIBUTION</div>
+      <div class="sec-label">Credits</div>
       <div class="spec-bars" style="font-size:11px;line-height:1.45;color:var(--txt-muted)">
-        <div>• <b>Real-World Elevation Topography</b>: Derived from AWS Open Data Terrain Tiles / Mapzen Terrarium DEM (SRTM, GMTED2010 &amp; ETOPO1 public-domain datasets).</div>
-        <div>• <b>3D Graphics, Shaders, Flight Dynamics &amp; Audio</b>: Original procedural PBR geometry, GLSL/WGSL shaders &amp; Web Audio synthesis built with Three.js (MIT License).</div>
+        <div>• <b>Island Terrain</b>: Procedurally generated seeded islands with hand-tuned biomes — no real-world elevation data.</div>
+        <div>• <b>3D Graphics, Shaders, Flight Dynamics &amp; Audio</b>: Original procedural geometry, GLSL/WGSL shaders &amp; Web Audio synthesis built with Three.js (MIT License).</div>
       </div>
     `;
 
@@ -1719,8 +1797,10 @@ export class UIManager {
         this.hooks.onPersistSettings?.();
       });
     };
+    bindAud('rng-a-master', (v) => (aud.masterVolume = v));
     bindAud('rng-a-eng', (v) => (aud.engineVolume = v));
     bindAud('rng-a-cmb', (v) => (aud.combatVolume = v));
+    bindAud('rng-a-alert', (v) => (aud.cockpitAlertsVolume = v));
     bindAud('rng-a-amb', (v) => (aud.ambientVolume = v));
     bindAud('rng-a-mus', (v) => (aud.musicVolume = v));
   }
@@ -1763,6 +1843,17 @@ export class UIManager {
     }
 
     if (this.inMenu) return;
+
+    // Show combat touch buttons only on armed aircraft; hide the afterburner
+    // button on aircraft without one (civil / prop).
+    const activeSpec = AIRCRAFT_SPECS[this.hooks.getActiveAircraft()];
+    this.touchWrapEl.classList.toggle(
+      'no-combat',
+      !(activeSpec.missileCapacity > 0 || activeSpec.hasCannon)
+    );
+    document
+      .getElementById('btn-touch-ab')
+      ?.classList.toggle('hidden', !activeSpec.hasAfterburner);
 
     // Top telemetry strip (dirty-checked DOM writes)
     const fps = Math.round(this.hooks.getCurrentFps());
@@ -1821,7 +1912,7 @@ export class UIManager {
 
     const spec = AIRCRAFT_SPECS[this.hooks.getActiveAircraft()];
     const hudCol =
-      this.hudMode === 'tactical' && spec.isFighter ? '#34d399' : '#7dd3fc';
+      this.hudMode === 'tactical' && spec.isFighter ? '#6ee7b7' : '#7cc4ff';
 
     // 1. Top-Left Compact Archipelago Radar Minimap (116x116)
     const mmX = 72;
@@ -1830,10 +1921,10 @@ export class UIManager {
     ctx.save();
     ctx.beginPath();
     ctx.arc(mmX, mmY, mmR, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(6, 14, 24, 0.72)';
+    ctx.fillStyle = 'rgba(9, 22, 46, 0.72)';
     ctx.fill();
     ctx.lineWidth = 1.4;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.strokeStyle = 'rgba(124, 196, 255, 0.45)';
     ctx.stroke();
     ctx.clip();
 
@@ -1853,7 +1944,7 @@ export class UIManager {
 
     for (const ab of ISLAND_AIRBASES) {
       const [ix, iz] = worldToRadar(ab.centerX, ab.centerZ);
-      ctx.fillStyle = ab.isCarrier ? '#facc15' : 'rgba(52, 211, 153, 0.28)';
+      ctx.fillStyle = ab.isCarrier ? '#ffe09e' : 'rgba(110, 231, 183, 0.28)';
       ctx.beginPath();
       ctx.arc(ix, iz, Math.max(3, (ab.islandRadius / radarRange) * mmR), 0, Math.PI * 2);
       ctx.fill();
@@ -1861,7 +1952,7 @@ export class UIManager {
 
     if (gp.navWaypointPos) {
       const [nx, nz] = worldToRadar(gp.navWaypointPos.x, gp.navWaypointPos.z);
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = '#7cc4ff';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(mmX, mmY);
@@ -1871,7 +1962,7 @@ export class UIManager {
 
     for (const c of combat.contacts) {
       const [cx, cz] = worldToRadar(c.position.x, c.position.z);
-      ctx.fillStyle = c.isFriendly ? '#38bdf8' : '#ef4444';
+      ctx.fillStyle = c.isFriendly ? '#7cc4ff' : '#fda4af';
       ctx.fillRect(cx - 2, cz - 2, 4, 4);
     }
 
@@ -1892,13 +1983,13 @@ export class UIManager {
 
     ctx.strokeStyle = hudCol;
     ctx.fillStyle = hudCol;
-    ctx.font = 'bold 11px monospace';
+    ctx.font = 'bold 11px Inter, system-ui, sans-serif';
 
     // 2. Top Compass Heading Tape + Active Waypoint Readout
     const tapeW = Math.min(280, w * 0.42);
-    ctx.fillStyle = 'rgba(6, 13, 22, 0.55)';
+    ctx.fillStyle = 'rgba(9, 22, 46, 0.55)';
     ctx.fillRect(cx - tapeW * 0.5, 42, tapeW, 22);
-    ctx.strokeStyle = 'rgba(148, 184, 224, 0.25)';
+    ctx.strokeStyle = 'rgba(220, 238, 255, 0.25)';
     ctx.strokeRect(cx - tapeW * 0.5, 42, tapeW, 22);
 
     ctx.fillStyle = hudCol;
@@ -1909,7 +2000,7 @@ export class UIManager {
         gp.navEtaSec !== null
           ? `ETA ${Math.floor(gp.navEtaSec / 60)}:${String(gp.navEtaSec % 60).padStart(2, '0')}`
           : '';
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = '#7cc4ff';
       ctx.fillText(
         `NAV ${gp.navWaypointIcao} · ${(gp.navDistanceM / 1000).toFixed(1)} KM · BRG ${String(gp.navBearingDeg).padStart(3, '0')}° ${etaTxt}`,
         cx,
@@ -1919,10 +2010,13 @@ export class UIManager {
 
     // Active Mission Objective Tracker
     if (gp.missionObjective) {
-      ctx.fillStyle = 'rgba(6, 13, 22, 0.68)';
+      const objTxt = gp.survivalWave
+        ? `${gp.missionObjective} · Wave ${gp.survivalWave}`
+        : gp.missionObjective;
+      ctx.fillStyle = 'rgba(9, 22, 46, 0.68)';
       ctx.fillRect(cx - 195, 86, 390, 20);
-      ctx.fillStyle = '#facc15';
-      ctx.fillText(gp.missionObjective.slice(0, 58), cx, 100);
+      ctx.fillStyle = '#ffe09e';
+      ctx.fillText(objTxt.slice(0, 58), cx, 100);
     }
 
     // 3. Collimated Pitch Ladder & Aircraft Boresight Waterline
@@ -1949,7 +2043,7 @@ export class UIManager {
     const pxPerDeg = 4.2;
     const pitchOff = telem.pitchDeg * pxPerDeg;
     ctx.fillStyle = hudCol;
-    ctx.font = '10px monospace';
+    ctx.font = '10px Inter, system-ui, sans-serif';
 
     for (let deg = -60; deg <= 70; deg += 10) {
       const y = pitchOff - deg * pxPerDeg;
@@ -2003,29 +2097,29 @@ export class UIManager {
     // 5. Left Airspeed / Mach / G-Load Box & Right Altitude / VSI Box
     const tapeOffset = Math.min(215, w * 0.31);
     ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(6, 13, 22, 0.62)';
+    ctx.fillStyle = 'rgba(9, 22, 46, 0.62)';
     ctx.fillRect(cx - tapeOffset - 78, cy - 42, 78, 88);
-    ctx.strokeStyle = 'rgba(148, 184, 224, 0.28)';
+    ctx.strokeStyle = 'rgba(220, 238, 255, 0.28)';
     ctx.strokeRect(cx - tapeOffset - 78, cy - 42, 78, 88);
     ctx.fillStyle = hudCol;
-    ctx.font = 'bold 14px monospace';
+    ctx.font = 'bold 14px Inter, system-ui, sans-serif';
     ctx.fillText(`${Math.round(telem.airspeedKts)}`, cx - tapeOffset - 72, cy - 20);
-    ctx.font = '10px monospace';
-    ctx.fillStyle = '#94abc4';
+    ctx.font = '10px Inter, system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(226, 239, 255, 0.78)';
     ctx.fillText(`IAS KT`, cx - tapeOffset - 72, cy - 7);
     ctx.fillStyle = hudCol;
     ctx.fillText(`M ${telem.mach.toFixed(2)}`, cx - tapeOffset - 72, cy + 10);
     ctx.fillText(`G ${telem.gForce.toFixed(1)}`, cx - tapeOffset - 72, cy + 24);
     ctx.fillText(`α ${telem.aoaDeg.toFixed(1)}°`, cx - tapeOffset - 72, cy + 38);
 
-    ctx.fillStyle = 'rgba(6, 13, 22, 0.62)';
+    ctx.fillStyle = 'rgba(9, 22, 46, 0.62)';
     ctx.fillRect(cx + tapeOffset, cy - 42, 86, 88);
     ctx.strokeRect(cx + tapeOffset, cy - 42, 86, 88);
     ctx.fillStyle = hudCol;
-    ctx.font = 'bold 14px monospace';
+    ctx.font = 'bold 14px Inter, system-ui, sans-serif';
     ctx.fillText(`${Math.round(telem.altitudeFt)}`, cx + tapeOffset + 6, cy - 20);
-    ctx.font = '10px monospace';
-    ctx.fillStyle = '#94abc4';
+    ctx.font = '10px Inter, system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(226, 239, 255, 0.78)';
     ctx.fillText(`ALT FT`, cx + tapeOffset + 6, cy - 7);
     ctx.fillStyle = hudCol;
     ctx.fillText(`AGL ${Math.round(telem.aglM * 3.28084)}`, cx + tapeOffset + 6, cy + 10);
@@ -2041,7 +2135,7 @@ export class UIManager {
     );
 
     // 6. Fuel, Hull & Ordnance Status Readout
-    ctx.fillStyle = 'rgba(6, 13, 22, 0.62)';
+    ctx.fillStyle = 'rgba(9, 22, 46, 0.62)';
     ctx.fillRect(cx - 165, h - 42, 330, 26);
     ctx.fillStyle = hudCol;
     ctx.textAlign = 'center';
@@ -2060,12 +2154,12 @@ export class UIManager {
       if (sx < 15 || sx > w - 15 || sy < 15 || sy > h - 15) continue;
 
       const col = c.isLocked
-        ? '#ef4444'
+        ? '#fda4af'
         : c.isTracking
-          ? '#f59e0b'
+          ? '#ffe09e'
           : c.isFriendly
-            ? '#38bdf8'
-            : '#34d399';
+            ? '#7cc4ff'
+            : '#6ee7b7';
       ctx.strokeStyle = col;
       ctx.fillStyle = col;
       ctx.lineWidth = c.isLocked ? 2.2 : 1.4;
@@ -2085,21 +2179,21 @@ export class UIManager {
       }
 
       if (c.distanceM < 9000) {
-        ctx.font = '10px monospace';
+        ctx.font = '10px Inter, system-ui, sans-serif';
         ctx.textAlign = 'left';
         ctx.fillText(`${c.callsign} ${(c.distanceM / 1000).toFixed(1)}K`, sx + 16, sy + 3);
       }
       if (c.isLocked) {
-        ctx.font = 'bold 12px monospace';
+        ctx.font = 'bold 12px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('SHOOT · FOX-2', sx, sy - 22);
+        ctx.fillText('SEEKER LOCK · FIRE', sx, sy - 22);
       }
     }
 
     // Kill confirmation flash
     if (combat.lastKillCallsign) {
-      ctx.fillStyle = '#34d399';
-      ctx.font = 'bold 14px monospace';
+      ctx.fillStyle = '#6ee7b7';
+      ctx.font = 'bold 14px Inter, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`SPLASHED ${combat.lastKillCallsign}!`, cx, cy - 135);
     }
@@ -2121,10 +2215,10 @@ export class UIManager {
     if (warnTxt) {
       ctx.fillStyle = 'rgba(127, 29, 29, 0.86)';
       ctx.fillRect(cx - 195, cy + 128, 390, 24);
-      ctx.strokeStyle = '#ef4444';
+      ctx.strokeStyle = '#fda4af';
       ctx.strokeRect(cx - 195, cy + 128, 390, 24);
       ctx.fillStyle = '#fecaca';
-      ctx.font = 'bold 11.5px monospace';
+      ctx.font = 'bold 11.5px Inter, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(warnTxt, cx, cy + 144);
     }

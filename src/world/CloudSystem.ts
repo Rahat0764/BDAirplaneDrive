@@ -161,6 +161,15 @@ void main() {
 }
 `;
 
+/**
+ * Layered camera-facing billboard clouds with per-puff normal-mapped shading
+ * and a Beer–Powder-style scattering approximation — a volumetric-STYLE look,
+ * not a raymarched volume. (The only truly raymarched cloud layer is the
+ * horizon deck in the SkyAtmosphere shader.) Three altitude decks
+ * (low stratus, mid cumulus/thunderheads, high altocumulus) drift with the
+ * same wind vector the flight physics uses, and getCloudDensityAt() lets the
+ * game white out the cockpit when flying inside a thick cluster.
+ */
 export class CloudSystem {
   public readonly group = new THREE.Group();
 
@@ -174,7 +183,10 @@ export class CloudSystem {
   private puffTexture: THREE.DataTexture;
   private puffMaterial: THREE.ShaderMaterial;
 
-  private baseWindVelocity = new THREE.Vector2(6.5, -2.8);
+  // Base wind drift, in m/s. Deliberately identical to the physics wind vector
+  // in main.ts (5.5, -2.4) so clouds, wind and turbulence all blow the same
+  // way; applyWeather() scales it by the active weather preset's windStrength.
+  private baseWindVelocity = new THREE.Vector2(5.5, -2.4);
   private windStrength = 1.0;
   private windOffset = new THREE.Vector2(0, 0);
   private readonly wrapSpan = 28000;

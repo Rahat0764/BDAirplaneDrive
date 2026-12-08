@@ -4,7 +4,7 @@ import { CameraModeId, ControlInputs, FlightTelemetry } from '../types';
 import { clamp, noise2D } from '../utils/noise';
 import { ISLAND_AIRBASES } from '../world/TerrainSystem';
 
-const CAMERA_ORDER: CameraModeId[] = [
+export const CAMERA_ORDER: CameraModeId[] = [
   'chase',
   'cockpit',
   'wing',
@@ -15,13 +15,13 @@ const CAMERA_ORDER: CameraModeId[] = [
 ];
 
 export const CAMERA_LABELS: Record<CameraModeId, string> = {
-  chase: 'Tactical Chase',
-  cockpit: '1st-Person Cockpit',
-  wing: 'Over-Wing Action',
-  flyby: 'Supersonic Flyby',
-  tower: 'ATC Tower Track',
-  cinematic: 'Cinematic Director',
-  freelook: '360° Free Orbit',
+  chase: 'Chase',
+  cockpit: 'Cockpit',
+  wing: 'Wing',
+  flyby: 'Flyby',
+  tower: 'Tower',
+  cinematic: 'Cinematic',
+  freelook: 'Free Orbit',
 };
 
 const ZOOM_TIERS: Array<{ label: string; mult: number }> = [
@@ -374,7 +374,7 @@ export class CameraSystem {
       return;
     }
 
-    // DEFAULT TACTICAL CHASE CAMERA: Acceleration lag + G-load vertical inertia + Banking coupling!
+    // DEFAULT CHASE CAMERA: Acceleration lag + G-load vertical inertia + Banking coupling!
     const bankRad = THREE.MathUtils.degToRad(telemetry.rollDeg);
     const accelStretch =
       clamp((telemetry.airspeedKts - 110) / 700, 0, 1) * 3.2 +

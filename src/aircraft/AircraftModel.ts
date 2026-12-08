@@ -6,11 +6,11 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
   raptor: {
     id: 'raptor',
     category: 'fighter',
-    name: 'F-22A Strike Raptor',
+    name: 'Strike Raptor',
     roleTag: '5TH-GEN STEALTH AIR SUPERIORITY',
     subtitle: 'Twin-Turbofan Supersonic Stealth Fighter · Mach 1.85',
     description:
-      'Twin thrust-vectoring turbofans with plasma afterburners, clipped diamond delta wings, canted twin tails, 9G Fly-By-Wire agility, 6 guided missiles & 20mm rotary cannon.',
+      'Twin thrust-vectoring turbofans with plasma afterburners, clipped diamond delta wings, canted twin tails, 9G Fly-By-Wire agility, 6 Seeker missiles & pulse cannon.',
     isFighter: true,
     isJet: true,
     hasAfterburner: true,
@@ -47,11 +47,11 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
   viper: {
     id: 'viper',
     category: 'fighter',
-    name: 'F-16V Viper Bengal',
+    name: 'Viper Bengal',
     roleTag: 'MULTIROLE TACTICAL STRIKE FIGHTER',
     subtitle: 'Agile Single-Engine Supersonic Fighter · Mach 1.68',
     description:
-      'Frameless bubble canopy, ventral chin intake, razor-sharp roll rate, high-output turbofan afterburner, 6 tactical missiles & rapid-fire rotary cannon.',
+      'Frameless bubble canopy, ventral chin intake, razor-sharp roll rate, high-output turbofan afterburner, 6 tactical Seeker missiles & rapid-fire pulse cannon.',
     isFighter: true,
     isJet: true,
     hasAfterburner: true,
@@ -88,11 +88,11 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
   felon: {
     id: 'felon',
     category: 'fighter',
-    name: 'Su-57M Felon',
+    name: 'Felon',
     roleTag: 'HEAVY SUPER-MANEUVERABLE INTERCEPTOR',
     subtitle: 'Twin-Engine Blended-Body Heavy Fighter · Mach 1.92',
     description:
-      'Wide blended wing-body lifting airframe with extreme high-alpha turn authority, twin plasma afterburners, 8 heavy missiles & 30mm autocannon.',
+      'Wide blended wing-body lifting airframe with extreme high-alpha turn authority, twin plasma afterburners, 8 heavy Seeker missiles & pulse cannon.',
     isFighter: true,
     isJet: true,
     hasAfterburner: true,
@@ -129,7 +129,7 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
   airliner: {
     id: 'airliner',
     category: 'commercial',
-    name: 'B737-900 Dreamliner',
+    name: 'B787-9 Dreamliner',
     roleTag: 'COMMERCIAL NARROW-BODY AIRLINER',
     subtitle: 'Twin High-Bypass Turbofan Passenger Jet · 495 KTS',
     description:
@@ -898,7 +898,7 @@ export class AircraftModel {
     upperDeck.position.set(0, 0.34, -0.2);
     this.modelGroup.add(upperDeck);
 
-    // Air Intakes (Chin oval intake on F-16 Viper, twin angled caret intakes on Raptor/Felon)
+    // Air Intakes (Chin oval intake on Viper, twin angled caret intakes on Raptor/Felon)
     if (isSingle) {
       const chinIntake = new THREE.Mesh(
         new THREE.CylinderGeometry(0.44, 0.48, 2.6, 14),
@@ -1065,7 +1065,7 @@ export class AircraftModel {
       }
     }
 
-    // 5. Under-Wing & Wingtip AIM-9X / AIM-120 Tactical Missiles!
+    // 5. Under-Wing & Wingtip SK-9 Seeker Missiles (fictional arcade ordnance)!
     const missileBodyGeo = new THREE.CylinderGeometry(0.075, 0.075, 2.25, 10);
     missileBodyGeo.rotateX(Math.PI / 2);
     const missileNoseGeo = new THREE.ConeGeometry(0.075, 0.36, 10);
@@ -1355,7 +1355,7 @@ export class AircraftModel {
       this.modelGroup.add(pod);
     }
 
-    // 4. Tail Fin & Horizontal Stabilizers (T-Tail on BizJet, Low Tail on B737)
+    // 4. Tail Fin & Horizontal Stabilizers (T-Tail on BizJet, Low Tail on Airliner)
     const tailZ = bodyLen * 0.5 + (isAirliner ? 0.65 : 0.35);
     const finH = isAirliner ? 3.35 : 2.15;
     const vFin = new THREE.Mesh(

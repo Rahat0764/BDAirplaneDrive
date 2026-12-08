@@ -127,7 +127,7 @@ export class CombatSystem {
     scene: THREE.Scene,
     private audioHooks: CombatAudioCallbacks
   ) {
-    // 1. Pooled 20mm Rotary Cannon Glowing Tracers (48 slots)
+    // 1. Pooled Pulse Cannon Glowing Tracers (48 slots)
     const tracerGeo = new THREE.CylinderGeometry(0.08, 0.08, 7.5, 5);
     tracerGeo.rotateX(Math.PI / 2);
     const tracerMat = new THREE.MeshBasicMaterial({
@@ -395,7 +395,7 @@ export class CombatSystem {
       hp: 60,
     });
     this.spawnEntity({
-      callsign: 'FULCRUM-01',
+      callsign: 'TALON-01',
       kind: 'fighter',
       isFriendly: false,
       center: new THREE.Vector3(-9500, 1250, -10800),
@@ -404,7 +404,7 @@ export class CombatSystem {
       hp: 100,
     });
     this.spawnEntity({
-      callsign: 'FLANKER-02',
+      callsign: 'SABLE-02',
       kind: 'fighter',
       isFriendly: false,
       center: new THREE.Vector3(11500, 1350, -8800),
@@ -425,8 +425,8 @@ export class CombatSystem {
       // 3 Hostile Bandits & Recon Drones approaching Cox's Bazar Coast!
       const defs = [
         { cs: 'RECON-01', kind: 'drone' as const, x: -1200, y: 650, z: -3200, r: 1200, spd: 125 },
-        { cs: 'MIG-29 VANGUARD', kind: 'fighter' as const, x: 950, y: 880, z: -4200, r: 1600, spd: 175 },
-        { cs: 'MIG-29 COBRA', kind: 'fighter' as const, x: -450, y: 1050, z: -5100, r: 1750, spd: 182 },
+        { cs: 'VANGUARD', kind: 'fighter' as const, x: 950, y: 880, z: -4200, r: 1600, spd: 175 },
+        { cs: 'COBRA', kind: 'fighter' as const, x: -450, y: 1050, z: -5100, r: 1750, spd: 182 },
       ];
       for (const d of defs) {
         this.spawnEntity({
@@ -440,7 +440,7 @@ export class CombatSystem {
         });
       }
     } else if (scenario === 'canyon_sead') {
-      // 4 Hostile Radar & SAM Sites on Red Mesa Island (OYSQ)!
+      // 4 Hostile Radar & SAM Sites on Ember Mesa Island (OYSQ)!
       const oysq = ISLAND_AIRBASES[4];
       const offsets: Array<[number, number, CombatTargetKind, string]> = [
         [-1150, -950, 'radar', 'RADAR-NORTH'],
@@ -463,7 +463,7 @@ export class CombatSystem {
         });
       }
     } else if (scenario === 'ace_furball') {
-      // 4 Elite Ace Fighters over Central Bay near Carrier CVN-78!
+      // 4 Elite Ace Fighters over Central Bay near Sky Carrier DFC-01!
       for (let i = 0; i < 4; i++) {
         this.spawnEntity({
           callsign: `CRIMSON-ACE-${i + 1}`,
@@ -475,6 +475,33 @@ export class CombatSystem {
           hp: 100,
         });
       }
+    }
+  }
+
+  /**
+   * Endless Survival: clear the arena and spawn one escalating wave of
+   * hostile fighters over the central bay. Does NOT reset missionKills (the
+   * wave counter lives in GameplayManager) — callers start a run with
+   * resetMissionKills() first.
+   */
+  public spawnSurvivalWave(wave: number): void {
+    this.clearEntities();
+    const count = Math.min(2 + wave, 8);
+    const speed = Math.min(185 + wave * 8, 262);
+    for (let i = 0; i < count; i++) {
+      this.spawnEntity({
+        callsign: `BANDIT-${i + 1}`,
+        kind: 'fighter',
+        isFriendly: false,
+        center: new THREE.Vector3(
+          3600 + (i - count / 2) * 1300,
+          1150 + (i % 3) * 260,
+          -5200 - (i % 4) * 700
+        ),
+        orbitRadius: 1900 + (i % 3) * 350,
+        speedMs: speed,
+        hp: 100,
+      });
     }
   }
 
@@ -767,7 +794,7 @@ export class CombatSystem {
       this.audioHooks.onMissileLaunch();
     }
 
-    // 4. Fire 20mm Rotary Autocannon!
+    // 4. Fire Pulse Cannon!
     let cannonFiring = false;
     if (inputs.fireCannon && spec.hasCannon && this.cannonHeat < 0.98) {
       cannonFiring = true;

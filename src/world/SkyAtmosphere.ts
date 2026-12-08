@@ -232,6 +232,16 @@ export class SkyAtmosphere {
   private envScene: THREE.Scene;
   private envSkyMesh: THREE.Mesh;
   private currentEnvRT: THREE.WebGLRenderTarget | null = null;
+  // PMREM env-map regeneration is a real GPU hitch, and applyPreset() runs
+  // every 15 s in auto day/night mode — so only rebuild the env map when the
+  // sky has visibly changed (coarse signature on sun angle + key colours).
+  private lastEnvSignature = '';
+  // In-cloud state (CloudSystem reports density; main.ts forwards it here).
+  private sceneRef: THREE.Scene | null = null;
+  private baseFogDensity = 0.000028;
+  private baseSunIntensity = 3.3;
+  private baseHemiIntensity = 1.1;
+  private inCloudFactor = 0;
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: GraphicsConfig) {
     this.pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -338,11 +348,54 @@ export class SkyAtmosphere {
       scene.fog.density = preset.fogDensity;
     }
 
-    if (this.currentEnvRT) {
-      this.currentEnvRT.dispose();
+    // Remember the unmodified preset values so setInCloudFactor() can scale
+    // them, and re-apply any active in-cloud factor after a preset change.
+    this.sceneRef = scene;
+    this.baseFogDensity = preset.fogDensity;
+    this.baseSunIntensity = preset.sunIntensity;
+    this.baseHemiIntensity = preset.hemiIntensity;
+    this.applyInCloudFactor();
+
+    // Regenerate the PMREM environment map only when the sky visibly changed.
+    const envSignature = [
+      Math.round(preset.sunElevationDeg / 2),
+      preset.sunColor.getHexString(),
+      preset.skyZenith.getHexString(),
+      preset.skyHorizon.getHexString(),
+      preset.exposure.toFixed(2),
+    ].join('|');
+    if (envSignature !== this.lastEnvSignature) {
+      this.lastEnvSignature = envSignature;
+      if (this.currentEnvRT) {
+        this.currentEnvRT.dispose();
+      }
+      this.currentEnvRT = this.pmremGenerator.fromScene(this.envScene, 0.02);
+      scene.environment = this.currentEnvRT.texture;
     }
-    this.currentEnvRT = this.pmremGenerator.fromScene(this.envScene, 0.02);
-    scene.environment = this.currentEnvRT.texture;
+  }
+
+  /**
+   * Reduced visibility + diffuse light while flying inside thick cloud.
+   * Call once per frame (or when the density changes) with the value from
+   * CloudSystem.getCloudDensityAt(). 0 = clear air, 1 = deep inside a cloud:
+   * fog density scales up to 10x and the sun dims to ~45% so the cockpit
+   * genuinely whites out. The local mist sprites in CloudSystem provide the
+   * near-field white-out; this handles the far-field visibility.
+   */
+  public setInCloudFactor(density: number): void {
+    const d = THREE.MathUtils.clamp(density, 0, 1);
+    if (Math.abs(d - this.inCloudFactor) < 0.02) return;
+    this.inCloudFactor = d;
+    this.applyInCloudFactor();
+  }
+
+  private applyInCloudFactor(): void {
+    const d = this.inCloudFactor;
+    if (this.sceneRef && this.sceneRef.fog instanceof THREE.FogExp2) {
+      this.sceneRef.fog.density = this.baseFogDensity * (1 + d * 9);
+    }
+    this.sunLight.intensity = this.baseSunIntensity * (1 - d * 0.55);
+    this.hemiLight.intensity = this.baseHemiIntensity * (1 - d * 0.25);
   }
 
   public applyGraphicsQuality(quality: GraphicsConfig): void {
