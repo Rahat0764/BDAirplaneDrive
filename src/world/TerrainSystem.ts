@@ -904,7 +904,7 @@ export class TerrainSystem {
           float fineGrain = tnoise(wp * 1.15);
           float strata = tnoise(vec2(wp.x * 0.007 + wp.y * 0.004, h * 0.065));
 
-          vec3 baseCol = vec3(0.18, 0.42, 0.18);
+          vec3 baseCol = vec3(0.16, 0.5, 0.17);
           vec3 rockCol = vec3(0.38, 0.39, 0.41);
           vec3 beachCol = vec3(0.82, 0.76, 0.60);
           float snowStart = 950.0;
@@ -913,9 +913,9 @@ export class TerrainSystem {
             // BANGLADESH (Cox's Bazar & Teknaf): Lush tropical emerald jungle, paddy fields & golden beach
             vec2 cellUv = wp * 0.0055 + vec2(macroN * 1.1);
             float cid = thash(floor(cellUv));
-            vec3 paddy1 = vec3(0.16, 0.46, 0.17);
-            vec3 paddy2 = vec3(0.28, 0.54, 0.20);
-            vec3 jungle = mix(vec3(0.08, 0.29, 0.12), vec3(0.14, 0.38, 0.16), macroN);
+            vec3 paddy1 = vec3(0.14, 0.54, 0.16);
+            vec3 paddy2 = vec3(0.3, 0.62, 0.18);
+            vec3 jungle = mix(vec3(0.06, 0.34, 0.11), vec3(0.13, 0.46, 0.15), macroN);
             vec3 fields = mix(paddy1, paddy2, step(0.5, cid));
             float lowPlain = (1.0 - smoothstep(32.0, 95.0, h)) * (1.0 - smoothstep(0.05, 0.16, slope));
             baseCol = mix(jungle, fields, lowPlain * 0.78);
@@ -954,7 +954,7 @@ export class TerrainSystem {
             snowStart = 3500.0;
           } else {
             // HAWAII (Kauai Na Pali): Vivid fluted emerald cliffs, red laterite streaks & coral sand
-            vec3 lush = mix(vec3(0.10, 0.38, 0.14), vec3(0.24, 0.54, 0.19), macroN);
+            vec3 lush = mix(vec3(0.08, 0.46, 0.13), vec3(0.22, 0.62, 0.17), macroN);
             baseCol = lush;
             rockCol = mix(vec3(0.34, 0.23, 0.19), vec3(0.24, 0.34, 0.22), strata);
             beachCol = vec3(0.91, 0.87, 0.75);
@@ -979,7 +979,10 @@ export class TerrainSystem {
           col = mix(col, snowCol, snowMask);
 
           // Crisp micro-detail texture modulation for visceral low-altitude speed sensation
-          col *= 0.90 + 0.12 * midN + 0.07 * (microN - 0.5) + 0.05 * (fineGrain - 0.5);
+          col *= 0.92 + 0.15 * midN + 0.09 * (microN - 0.5) + 0.06 * (fineGrain - 0.5);
+          // Gentle saturation lift for the painterly sunlit look
+          float luma = dot(col, vec3(0.299, 0.587, 0.114));
+          col = clamp(mix(vec3(luma), col, 1.14), 0.0, 1.0);
 
           // Underwater reef shelf transition
           if (h < 0.2) {

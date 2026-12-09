@@ -1,5 +1,28 @@
 # Changelog
 
+## v4.1.0 — Beautiful aircraft, smooth pitch, close chase camera
+
+Playtest-driven pass after v4.0.1, in the user's order: plane model first, then control, then environment.
+
+### Aircraft model design
+- Brighter, more beautiful liveries (less flat grey military), glossier clearcoat paint, clearer canopy glass with stronger reflections, smoother wing/fin bevels.
+- New procedural detail pass on every variant: smooth dorsal spine fairing, wing-root fillets, canopy framing rails, glowing formation-light strips, AOA probes, blade antennae, GPS dome, polished intake lips and exhaust rings, cheatline pinstripes, tail light.
+
+### Control / pitch feel
+- Calmer pitch rates across the fleet, progressive pitch curve, pitch-rate damping, gentler actuator lag and pitch blending: climb and dive now transition smoothly with natural energy bleed instead of an abrupt nose snap. Classic mapping unchanged: stick down = climb, `pitch +1` = nose up, `Invert Pitch` defaults to `false`.
+
+### Environment / graphics
+- Richer Low/Medium presets (more clouds, trees, buildings, draw distance, HDR bloom on Low) and a better mobile default: most modern phones now start on Medium with adaptive resolution instead of an empty-looking Low.
+- Denser, fuller clouds; richer, more saturated biome colours with a gentle painterly saturation lift; brighter sunlit exposure.
+
+### Camera & audio
+- Chase camera is much closer by default (Close zoom tier, shorter follow distance/height, closer menu showcase and snap distances) so the aircraft fills the frame.
+- Removed unrealistic tut-tut beep SFX: UI chimes, lock/RWR/GPWS alert beeps and the gear/flap metallic click are gone (HUD banners carry warnings); cannon and flare sounds are now filtered-noise thumps/whooshes. Engine, wind, rain and music are unchanged.
+
+### Known limitations (still open)
+- Visual beauty, pitch feel, camera closeness and frame rates still need the user's real-device playtest; verified here by build + node tests only.
+- Clouds are layered billboards with volumetric-style shading, not a raymarched volume. WebGPU is used only for one-time texture baking; the scene renderer is WebGL2.
+
 ## v4.0.1 — Classic-controls & clean-UI rebuild
 
 ### Controls (restored classic Dream Flight convention)

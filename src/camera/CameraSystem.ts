@@ -25,15 +25,15 @@ export const CAMERA_LABELS: Record<CameraModeId, string> = {
 };
 
 const ZOOM_TIERS: Array<{ label: string; mult: number }> = [
-  { label: 'Close', mult: 0.88 },
-  { label: 'Balanced', mult: 1.12 },
-  { label: 'Wide', mult: 1.46 },
+  { label: 'Close', mult: 0.62 },
+  { label: 'Balanced', mult: 0.84 },
+  { label: 'Wide', mult: 1.14 },
 ];
 
 export class CameraSystem {
   public readonly camera: THREE.PerspectiveCamera;
   private mode: CameraModeId = 'chase';
-  private zoomTierIndex = 1;
+  private zoomTierIndex = 0;
   private hangarShowcaseActive = false;
 
   private smoothedPos = new THREE.Vector3(0, 430, 1305);
@@ -44,7 +44,7 @@ export class CameraSystem {
 
   private orbitYaw = 0.55;
   private orbitPitch = 0.22;
-  private orbitDistance = 19.5;
+  private orbitDistance = 13.5;
   private cockpitYaw = 0;
   private cockpitPitch = -0.02;
 
@@ -111,16 +111,16 @@ export class CameraSystem {
   }
 
   public adjustOrbitZoom(delta: number): void {
-    this.orbitDistance = clamp(this.orbitDistance + delta, 9, 46);
+    this.orbitDistance = clamp(this.orbitDistance + delta, 6.5, 34);
   }
 
   public snapToAircraft(telemetry: FlightTelemetry): void {
     this.initialized = false;
-    const backDist = 19.5 * this.getLandscapeScale() * ZOOM_TIERS[this.zoomTierIndex].mult;
+    const backDist = 13.2 * this.getLandscapeScale() * ZOOM_TIERS[this.zoomTierIndex].mult;
     this.smoothedPos
       .copy(telemetry.position)
       .addScaledVector(telemetry.forward, -backDist)
-      .add(new THREE.Vector3(0, 4.5 * this.getLandscapeScale(), 0));
+      .add(new THREE.Vector3(0, 3.0 * this.getLandscapeScale(), 0));
     this.smoothedTarget.copy(telemetry.position).addScaledVector(telemetry.forward, 22);
     this.smoothedUp.set(0, 1, 0);
   }
@@ -173,8 +173,8 @@ export class CameraSystem {
     if (inMenuShowcase) {
       this.menuShowcaseAngle += dt * 0.11;
       const swayX = (Math.sin(this.menuShowcaseAngle) * 5.2 - 4.4) * landScale;
-      const swayY = (5.2 + Math.cos(this.menuShowcaseAngle * 0.8) * 1.2) * landScale;
-      const back = 20.5 * landScale;
+      const swayY = (3.6 + Math.cos(this.menuShowcaseAngle * 0.8) * 0.9) * landScale;
+      const back = 14.2 * landScale;
 
       this.desiredPos
         .copy(telemetry.position)
@@ -377,11 +377,11 @@ export class CameraSystem {
     // DEFAULT CHASE CAMERA: Acceleration lag + G-load vertical inertia + Banking coupling!
     const bankRad = THREE.MathUtils.degToRad(telemetry.rollDeg);
     const accelStretch =
-      clamp((telemetry.airspeedKts - 110) / 700, 0, 1) * 3.2 +
-      telemetry.afterburnerAmount * 2.4;
-    const followBack = (17.5 + accelStretch) * landScale * zoomMult;
+      clamp((telemetry.airspeedKts - 110) / 700, 0, 1) * 1.9 +
+      telemetry.afterburnerAmount * 1.3;
+    const followBack = (12.6 + accelStretch) * landScale * zoomMult;
     const followUp =
-      (4.2 + clamp((telemetry.gForce - 1) * -0.35, -1.1, 1.2)) * landScale * zoomMult;
+      (2.9 + clamp((telemetry.gForce - 1) * -0.28, -0.8, 0.9)) * landScale * zoomMult;
     const turnLeadX = Math.sin(bankRad) * 2.6 * landScale;
 
     this.desiredPos
@@ -401,9 +401,9 @@ export class CameraSystem {
 
     this.desiredTarget
       .copy(telemetry.position)
-      .addScaledVector(telemetry.forward, 28)
+      .addScaledVector(telemetry.forward, 19)
       .addScaledVector(this.rightVec, turnLeadX)
-      .addScaledVector(telemetry.up, 1.35 + clamp((telemetry.gForce - 1) * 0.45, -0.8, 2.2));
+      .addScaledVector(telemetry.up, 0.9 + clamp((telemetry.gForce - 1) * 0.35, -0.6, 1.6));
 
     // Couple camera horizon partially to aircraft bank (like Ace Combat / Metalstorm!)
     this.desiredUp.set(0, 1, 0).lerp(telemetry.up, spec.isFighter ? 0.36 : 0.2).normalize();

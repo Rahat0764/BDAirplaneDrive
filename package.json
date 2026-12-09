@@ -1,7 +1,7 @@
 {
   "name": "dream-flight",
   "private": true,
-  "version": "4.0.1",
+  "version": "4.1.0",
   "type": "module",
   "description": "DREAM FLIGHT v4.0 \u2014 Next-Generation Browser 3D Flight Simulator & Aerial Operations across Procedural Islands",
   "scripts": {
