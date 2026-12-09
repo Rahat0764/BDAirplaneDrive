@@ -522,20 +522,20 @@ export const GRAPHICS_PRESETS: Record<ResolvedGraphicsPresetId, GraphicsConfig> 
   low: {
     id: 'low',
     label: 'Low · High-FPS Mobile Tactical',
-    maxDpr: 1.25,
+    maxDpr: 1.45,
     adaptiveResolution: true,
-    hdrBloom: false,
-    msaaSamples: 0,
+    hdrBloom: true,
+    msaaSamples: 2,
     shadowsEnabled: true,
     shadowMapSize: 1024,
-    cloudClusterCount: 54,
-    cloudLobesPerCluster: 12,
-    skyRaymarchSteps: 8,
-    islandMeshSegments: 112,
-    drawDistance: 28000,
-    treeCount: 2200,
-    buildingCount: 150,
-    mistParticles: 48,
+    cloudClusterCount: 74,
+    cloudLobesPerCluster: 17,
+    skyRaymarchSteps: 10,
+    islandMeshSegments: 128,
+    drawDistance: 33000,
+    treeCount: 3800,
+    buildingCount: 230,
+    mistParticles: 64,
   },
   medium: {
     id: 'medium',
@@ -546,14 +546,14 @@ export const GRAPHICS_PRESETS: Record<ResolvedGraphicsPresetId, GraphicsConfig> 
     msaaSamples: 2,
     shadowsEnabled: true,
     shadowMapSize: 2048,
-    cloudClusterCount: 78,
-    cloudLobesPerCluster: 16,
-    skyRaymarchSteps: 12,
-    islandMeshSegments: 152,
-    drawDistance: 34000,
-    treeCount: 4200,
-    buildingCount: 240,
-    mistParticles: 72,
+    cloudClusterCount: 98,
+    cloudLobesPerCluster: 20,
+    skyRaymarchSteps: 14,
+    islandMeshSegments: 168,
+    drawDistance: 39000,
+    treeCount: 6000,
+    buildingCount: 330,
+    mistParticles: 88,
   },
   high: {
     id: 'high',
@@ -599,7 +599,9 @@ export function detectRecommendedGraphicsPreset(): ResolvedGraphicsPresetId {
   const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory || 4;
   if (isMobile) {
     if (cores <= 4 && mem <= 3) return 'ultra_low';
-    if (cores >= 8 && mem >= 6) return 'medium';
+    // v4.1: most modern phones can hold Medium with adaptive resolution;
+    // defaulting to Low made the world look empty on the user's device.
+    if (cores >= 6 || mem >= 4) return 'medium';
     return 'low';
   }
   if (cores >= 8 && mem >= 8) return 'high';

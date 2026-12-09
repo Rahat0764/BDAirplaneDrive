@@ -24,7 +24,7 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
     afterburnerMaxKts: 1210,
     stallSpeedKts: 108,
     rollRate: 3.1,
-    pitchRate: 1.95,
+    pitchRate: 1.28,
     yawRate: 1.05,
     maxG: 9.0,
     liftFactor: 1.0,
@@ -40,9 +40,9 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
     cl0: 0.14,
     clAlphaPerRad: 4.35,
     clMax: 1.68,
-    primaryColor: '#566373',
-    secondaryColor: '#374250',
-    accentColor: '#38bdf8',
+    primaryColor: '#93a9bd',
+    secondaryColor: '#475569',
+    accentColor: '#22d3ee',
   },
   viper: {
     id: 'viper',
@@ -65,7 +65,7 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
     afterburnerMaxKts: 1120,
     stallSpeedKts: 104,
     rollRate: 3.55,
-    pitchRate: 2.05,
+    pitchRate: 1.38,
     yawRate: 1.1,
     maxG: 9.0,
     liftFactor: 1.0,
@@ -81,9 +81,9 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
     cl0: 0.16,
     clAlphaPerRad: 4.5,
     clMax: 1.72,
-    primaryColor: '#6d7a88',
-    secondaryColor: '#404b57',
-    accentColor: '#10b981',
+    primaryColor: '#aebfcc',
+    secondaryColor: '#526173',
+    accentColor: '#34d399',
   },
   felon: {
     id: 'felon',
@@ -106,7 +106,7 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
     afterburnerMaxKts: 1265,
     stallSpeedKts: 106,
     rollRate: 2.95,
-    pitchRate: 2.12,
+    pitchRate: 1.34,
     yawRate: 1.18,
     maxG: 9.5,
     liftFactor: 1.05,
@@ -122,9 +122,9 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
     cl0: 0.16,
     clAlphaPerRad: 4.45,
     clMax: 1.78,
-    primaryColor: '#5b728a',
-    secondaryColor: '#2d3b4d',
-    accentColor: '#f43f5e',
+    primaryColor: '#9db4c6',
+    secondaryColor: '#40546b',
+    accentColor: '#fb7185',
   },
   airliner: {
     id: 'airliner',
@@ -147,7 +147,7 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
     afterburnerMaxKts: 515,
     stallSpeedKts: 112,
     rollRate: 1.05,
-    pitchRate: 0.88,
+    pitchRate: 0.62,
     yawRate: 0.62,
     maxG: 2.8,
     liftFactor: 1.0,
@@ -188,7 +188,7 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
     afterburnerMaxKts: 495,
     stallSpeedKts: 86,
     rollRate: 1.72,
-    pitchRate: 1.24,
+    pitchRate: 0.88,
     yawRate: 0.82,
     maxG: 4.2,
     liftFactor: 1.0,
@@ -229,7 +229,7 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
     afterburnerMaxKts: 325,
     stallSpeedKts: 58,
     rollRate: 2.35,
-    pitchRate: 1.45,
+    pitchRate: 1.02,
     yawRate: 0.92,
     maxG: 6.5,
     liftFactor: 1.0,
@@ -270,7 +270,7 @@ export const AIRCRAFT_SPECS: Record<AircraftVariantId, AircraftSpec> = {
     afterburnerMaxKts: 205,
     stallSpeedKts: 44,
     rollRate: 1.55,
-    pitchRate: 1.22,
+    pitchRate: 0.86,
     yawRate: 0.88,
     maxG: 4.4,
     liftFactor: 1.15,
@@ -309,14 +309,14 @@ export const LIVERY_PALETTES: Record<
   standard: { label: 'Factory Squadron' },
   bengal: {
     label: 'Bangladesh Green & Crimson',
-    primary: '#3f594c',
-    secondary: '#1c3329',
+    primary: '#5d8a6d',
+    secondary: '#2c4a38',
     accent: '#e11d48',
   },
   stealth: {
     label: 'Midnight Ghost RAM',
-    primary: '#262d38',
-    secondary: '#151921',
+    primary: '#46536a',
+    secondary: '#273244',
     accent: '#38bdf8',
   },
   arctic: {
@@ -495,9 +495,9 @@ export class AircraftModel {
     const geo = new THREE.ExtrudeGeometry(shape, {
       depth: thickness,
       bevelEnabled: true,
-      bevelSegments: 2,
-      bevelSize: thickness * 0.38,
-      bevelThickness: thickness * 0.35,
+      bevelSegments: 3,
+      bevelSize: thickness * 0.58,
+      bevelThickness: thickness * 0.52,
     });
     geo.rotateX(Math.PI / 2);
     geo.translate(0, thickness * 0.5, 0);
@@ -521,9 +521,9 @@ export class AircraftModel {
     const geo = new THREE.ExtrudeGeometry(shape, {
       depth: 0.08,
       bevelEnabled: true,
-      bevelSegments: 2,
-      bevelSize: 0.02,
-      bevelThickness: 0.02,
+      bevelSegments: 3,
+      bevelSize: 0.035,
+      bevelThickness: 0.035,
     });
     geo.rotateY(Math.PI / 2);
     geo.translate(-0.04, 0, 0);
@@ -585,26 +585,33 @@ export class AircraftModel {
 
     const primaryMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(primHex),
-      roughness: spec.isFighter ? 0.34 : 0.18,
-      metalness: spec.isFighter ? 0.38 : 0.14,
-      clearcoat: spec.isFighter ? 0.35 : 0.92,
-      clearcoatRoughness: 0.16,
+      roughness: spec.isFighter ? 0.23 : 0.15,
+      metalness: spec.isFighter ? 0.2 : 0.1,
+      clearcoat: spec.isFighter ? 0.78 : 0.95,
+      clearcoatRoughness: 0.1,
+      envMapIntensity: 1.3,
       bumpMap: this.panelBumpTex,
-      bumpScale: 0.014,
+      bumpScale: 0.007,
     });
 
     const secondaryMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(secHex),
-      roughness: 0.38,
-      metalness: 0.35,
-      clearcoat: 0.4,
+      roughness: 0.29,
+      metalness: 0.24,
+      clearcoat: 0.68,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.12,
+      bumpMap: this.panelBumpTex,
+      bumpScale: 0.005,
     });
 
     const accentMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(accHex),
-      roughness: 0.25,
-      metalness: 0.22,
-      clearcoat: 0.82,
+      roughness: 0.2,
+      metalness: 0.16,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.22,
     });
 
     const darkMetalMat = new THREE.MeshStandardMaterial({
@@ -627,11 +634,12 @@ export class AircraftModel {
 
     const canopyGlassMat = new THREE.MeshPhysicalMaterial({
       color: variant === 'raptor' ? 0xd4af37 : 0x7dd3fc,
-      roughness: 0.04,
-      metalness: variant === 'raptor' ? 0.25 : 0.08,
+      roughness: 0.02,
+      metalness: variant === 'raptor' ? 0.2 : 0.05,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.42,
       clearcoat: 1.0,
+      envMapIntensity: 1.7,
       side: THREE.DoubleSide,
     });
 
@@ -669,6 +677,16 @@ export class AircraftModel {
         canopyGlassMat
       );
     }
+
+    this.addBeautyDetailPass(
+      variant,
+      spec,
+      primaryMat,
+      secondaryMat,
+      accentMat,
+      darkMetalMat,
+      chromeMat
+    );
 
     // Retractable Tricycle Landing Gear
     const gearSpan = variant === 'airliner' ? 2.6 : spec.isFighter ? 1.48 : 1.18;
@@ -758,6 +776,258 @@ export class AircraftModel {
     this.modelGroup.add(this.landingSpot, this.landingSpot.target);
 
     this.pilotHeadGroup.visible = !this.cockpitFirstPersonActive;
+  }
+
+
+  /**
+   * Beauty/detail pass (v4.1): smooth fairings, canopy framing, formation
+   * lights, antennae, probes and polished trim so the aircraft reads as a
+   * detailed model in the close chase camera instead of bare primitives.
+   * All geometry is procedural and shared-material; no per-frame cost.
+   */
+  private addBeautyDetailPass(
+    variant: AircraftVariantId,
+    spec: AircraftSpec,
+    primaryMat: THREE.Material,
+    secondaryMat: THREE.Material,
+    accentMat: THREE.Material,
+    darkMetalMat: THREE.Material,
+    chromeMat: THREE.Material
+  ): void {
+    const halfSpan = spec.wingSpan * 0.5;
+    const isAirliner = variant === 'airliner';
+    const isBizjet = variant === 'bizjet';
+    const isProp = !spec.isJet;
+    const bodyHalfWidth = spec.isFighter
+      ? variant === 'felon'
+        ? 1.12
+        : spec.engineCount === 1
+          ? 0.72
+          : 0.98
+      : isAirliner
+        ? 1.15
+        : isBizjet
+          ? 0.72
+          : 0.68;
+    const noseZ = spec.isFighter ? -5.4 : isAirliner ? -8.2 : isBizjet ? -5.2 : -3.7;
+    const tailZ = spec.isFighter ? 4.4 : isAirliner ? 9.4 : isBizjet ? 5.6 : 3.9;
+    const spineY = spec.isFighter ? 0.48 : isAirliner ? 1.02 : isBizjet ? 0.66 : 0.58;
+
+    const addMesh = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+      sx = 1,
+      sy = 1,
+      sz = 1,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    ): THREE.Mesh => {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.scale.set(sx, sy, sz);
+      mesh.rotation.set(rx, ry, rz);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.modelGroup.add(mesh);
+      return mesh;
+    };
+
+    // Smooth dorsal spine fairing hides boxy fuselage joins and catches a
+    // long specular highlight from nose to tail.
+    addMesh(
+      new THREE.SphereGeometry(1, 28, 18),
+      primaryMat,
+      0,
+      spineY,
+      (noseZ + tailZ) * 0.28,
+      bodyHalfWidth * 0.92,
+      spec.isFighter ? 0.34 : 0.42,
+      Math.max(2.2, (tailZ - noseZ) * 0.34)
+    );
+
+    // Wing-root fairings: blended fillets where wings meet the fuselage.
+    for (const side of [-1, 1]) {
+      addMesh(
+        new THREE.SphereGeometry(1, 22, 14),
+        primaryMat,
+        side * bodyHalfWidth * 0.92,
+        spec.isFighter ? 0.02 : isAirliner ? -0.42 : -0.12,
+        spec.isFighter ? 0.35 : -0.1,
+        Math.min(1.7, halfSpan * 0.24),
+        0.2,
+        spec.isFighter ? 1.65 : 1.35,
+        0,
+        side * 0.16,
+        side * 0.05
+      );
+
+      // Glowing formation-light strips along the forward fuselage.
+      const stripMat = new THREE.MeshBasicMaterial({
+        color: 0xbff3ff,
+        transparent: true,
+        opacity: 0.82,
+      });
+      addMesh(
+        new THREE.BoxGeometry(0.025, 0.07, spec.isFighter ? 1.7 : 2.3),
+        stripMat,
+        side * (bodyHalfWidth + 0.035),
+        spec.isFighter ? 0.18 : 0.28,
+        spec.isFighter ? -1.55 : noseZ + 2.2
+      );
+
+      // Angle-of-attack probes and static ports near the nose.
+      addMesh(
+        new THREE.CylinderGeometry(0.014, 0.02, 0.42, 8),
+        chromeMat,
+        side * (bodyHalfWidth * 0.82),
+        0.08,
+        noseZ + 1.05,
+        1,
+        1,
+        1,
+        Math.PI / 2,
+        0,
+        side * 0.35
+      );
+    }
+
+    // Canopy / flight-deck framing rails.
+    const canopyZ = spec.isFighter ? -2.38 : isProp ? -0.38 : noseZ + 0.75;
+    const canopyY = spec.isFighter ? 0.72 : isProp ? 0.68 : spineY + 0.18;
+    const canopyW = spec.isFighter ? 0.56 : isAirliner ? 0.92 : 0.58;
+    for (const side of [-1, 1]) {
+      addMesh(
+        new THREE.BoxGeometry(0.035, 0.045, spec.isFighter || isProp ? 2.15 : 1.05),
+        darkMetalMat,
+        side * canopyW,
+        canopyY,
+        canopyZ,
+        1,
+        1,
+        1,
+        spec.isFighter || isProp ? -0.08 : 0,
+        0,
+        side * 0.1
+      );
+    }
+    addMesh(
+      new THREE.TorusGeometry(canopyW * 0.92, 0.022, 8, 24, Math.PI),
+      chromeMat,
+      0,
+      canopyY - 0.08,
+      canopyZ - (spec.isFighter || isProp ? 0.72 : 0.3),
+      1,
+      0.78,
+      1,
+      -0.18
+    );
+
+    // Blade antennae, GPS dome and tail bumper: small silhouettes that make
+    // the model feel finished from behind.
+    addMesh(
+      new THREE.ConeGeometry(0.09, 0.42, 10),
+      secondaryMat,
+      0,
+      spineY + 0.34,
+      spec.isFighter ? 0.9 : 0.4,
+      0.45,
+      1,
+      1.7,
+      -0.22
+    );
+    addMesh(
+      new THREE.SphereGeometry(0.22, 18, 12),
+      accentMat,
+      0,
+      spineY + 0.2,
+      spec.isFighter ? 2.15 : 1.55,
+      1,
+      0.48,
+      1.45
+    );
+    addMesh(
+      new THREE.ConeGeometry(0.07, 0.34, 10),
+      darkMetalMat,
+      0,
+      spineY - 0.72,
+      tailZ - 0.55,
+      0.5,
+      1,
+      1.5,
+      0.5
+    );
+
+    // Polished intake lips / exhaust rings.
+    if (spec.isFighter) {
+      const intakeXs = spec.engineCount === 1 ? [0] : [-0.95, 0.95];
+      for (const ix of intakeXs) {
+        addMesh(
+          new THREE.TorusGeometry(spec.engineCount === 1 ? 0.46 : 0.36, 0.045, 10, 24),
+          chromeMat,
+          ix,
+          spec.engineCount === 1 ? -0.44 : -0.1,
+          spec.engineCount === 1 ? -3.68 : -3.38,
+          spec.engineCount === 1 ? 1.28 : 0.92,
+          spec.engineCount === 1 ? 0.72 : 0.82,
+          1
+        );
+      }
+      const nozzleXs = spec.engineCount === 1 ? [0] : [-0.62, 0.62];
+      for (const nx of nozzleXs) {
+        addMesh(
+          new THREE.TorusGeometry(0.43, 0.05, 10, 24),
+          chromeMat,
+          nx,
+          0.02,
+          4.62
+        );
+      }
+    } else if (spec.isJet) {
+      // Bright cheatline pinstripe above the cabin windows.
+      for (const side of [-1, 1]) {
+        addMesh(
+          new THREE.BoxGeometry(0.025, 0.055, isAirliner ? 10.5 : 6.2),
+          accentMat,
+          side * (bodyHalfWidth + 0.02),
+          isAirliner ? 0.42 : 0.3,
+          -0.4
+        );
+      }
+    } else {
+      // Prop aircraft: polished spinner backplate and wheel fairing hints.
+      addMesh(
+        new THREE.TorusGeometry(0.31, 0.045, 10, 24),
+        accentMat,
+        0,
+        0,
+        -3.72
+      );
+      for (const side of [-1, 1]) {
+        addMesh(
+          new THREE.SphereGeometry(1, 18, 12),
+          secondaryMat,
+          side * 1.18,
+          -0.92,
+          -0.3,
+          0.24,
+          0.34,
+          0.72
+        );
+      }
+    }
+
+    // Tail accent cap and white tail light.
+    addMesh(
+      new THREE.SphereGeometry(0.11, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      0,
+      spec.isFighter ? 0.18 : 0.32,
+      tailZ + 0.18
+    );
   }
 
   private addFunctionalCockpit(

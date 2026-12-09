@@ -388,7 +388,7 @@ export class CloudSystem {
           heightFraction: hFrac,
           seed: hash2(seed, 8.9),
           rotation: (hash2(seed, 9.4) - 0.5) * 1.1,
-          opacity: c.layer === 'high_altocumulus' ? 0.78 : 0.92,
+          opacity: c.layer === 'high_altocumulus' ? 0.84 : 0.97,
         });
       }
     }
@@ -440,7 +440,7 @@ export class CloudSystem {
 
   public applyWeather(weather: WeatherConfig): void {
     this.windStrength = weather.windStrength;
-    this.puffMaterial.uniforms.uDensityMult.value = clamp(weather.cloudDensityMult, 0.35, 1.45);
+    this.puffMaterial.uniforms.uDensityMult.value = clamp(weather.cloudDensityMult * 1.12, 0.4, 1.62);
     this.puffMaterial.uniforms.uWeatherScale.value =
       0.88 + clamp(weather.cloudDensityMult, 0.4, 1.5) * 0.22;
   }

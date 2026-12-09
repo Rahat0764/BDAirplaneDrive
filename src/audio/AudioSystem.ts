@@ -273,42 +273,50 @@ export class AudioSystem {
   }
 
   public playCannonShot(): void {
-    if (!this.ctx || !this.initialized || !this.settings.masterEnabled) return;
+    if (!this.ctx || !this.initialized || !this.settings.masterEnabled || !this.noiseBuf) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const vol = this.settings.combatVolume * (this.settings.masterVolume ?? 0.9);
 
-    // Punchy pulse cannon burst
-    const osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(165, now);
-    osc.frequency.exponentialRampToValueAtTime(62, now + 0.048);
-
+    // Filtered noise burst (no oscillator tut): a short, deep thump.
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.playbackRate.value = 0.72;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(720, now);
+    lp.frequency.exponentialRampToValueAtTime(150, now + 0.09);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.18 * vol, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.052);
-
-    osc.connect(g);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.2 * vol, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    src.connect(lp);
+    lp.connect(g);
     g.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.055);
+    src.start(now);
+    src.stop(now + 0.13);
   }
 
   public playFlarePop(): void {
-    if (!this.ctx || !this.initialized || !this.settings.masterEnabled) return;
+    if (!this.ctx || !this.initialized || !this.settings.masterEnabled || !this.noiseBuf) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(340, now);
-    osc.frequency.exponentialRampToValueAtTime(95, now + 0.11);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(900, now);
+    bp.frequency.exponentialRampToValueAtTime(380, now + 0.16);
+    bp.Q.value = 0.8;
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.16 * this.settings.combatVolume, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-    osc.connect(g);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.1 * this.settings.combatVolume, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    src.connect(bp);
+    bp.connect(g);
     g.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.13);
+    src.start(now);
+    src.stop(now + 0.22);
   }
 
   public playExplosion(distanceM: number): void {
@@ -394,7 +402,7 @@ export class AudioSystem {
     if (!this.ctx || !this.initialized || !this.settings.masterEnabled) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const vol = (this.settings.cockpitAlertsVolume ?? 0.6) * 0.5;
+    const vol = (this.settings.cockpitAlertsVolume ?? 0.6) * 0.28;
     // Low thud + brief metallic click
     const osc = ctx.createOscillator();
     osc.type = 'sine';
@@ -408,58 +416,21 @@ export class AudioSystem {
     osc.start(now);
     osc.stop(now + 0.12);
 
-    const click = ctx.createOscillator();
-    click.type = 'square';
-    click.frequency.setValueAtTime(1250, now + 0.05);
-    const cg = ctx.createGain();
-    cg.gain.setValueAtTime(0.05 * vol, now + 0.05);
-    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-    click.connect(cg);
-    cg.connect(ctx.destination);
-    click.start(now + 0.05);
-    click.stop(now + 0.1);
+    // No metallic click: only the soft low thud above.
   }
 
-  public playUiChime(higher = false): void {
-    if (!this.ctx || !this.initialized || !this.settings.masterEnabled) return;
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(higher ? 740 : 540, now);
-    osc.frequency.exponentialRampToValueAtTime(higher ? 980 : 680, now + 0.075);
-
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.045, now + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
-
-    osc.connect(g);
-    g.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.18);
+  public playUiChime(_higher = false): void {
+    // v4.1: UI beeps removed at the user's request (unrealistic tut-tut SFX).
+    // Visual toasts/HUD banners carry the feedback instead.
+    void _higher;
   }
 
-  private playAlertBeep(freq1: number, freq2: number, durSec: number): void {
-    if (!this.ctx || !this.initialized) return;
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-    const vol = (this.settings.cockpitAlertsVolume ?? 0.6) * 0.09;
-    const osc = ctx.createOscillator();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(freq1, now);
-    osc.frequency.setValueAtTime(freq2, now + durSec * 0.5);
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 2200;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, now);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
-    osc.connect(lp);
-    lp.connect(g);
-    g.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + durSec + 0.01);
+  private playAlertBeep(_freq1: number, _freq2: number, _durSec: number): void {
+    // v4.1: lock/RWR/GPWS beeps removed at the user's request. Warnings are
+    // shown as HUD banners (stall / pull-up / overspeed) instead of tut-tut tones.
+    void _freq1;
+    void _freq2;
+    void _durSec;
   }
 
   private playAmbientPad(freqs: number[], durationSec: number): void {

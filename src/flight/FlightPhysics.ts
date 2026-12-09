@@ -787,8 +787,8 @@ export class FlightPhysics {
     }
 
     // Actuator smoothing + servo rate limit
-    const lagRate = isArcade ? 11.5 : isAssisted ? 8.8 : 6.2;
-    const maxServoRate = isArcade ? 6.5 : isAssisted ? 4.8 : 3.8;
+    const lagRate = isArcade ? 9.5 : isAssisted ? 6.4 : 4.9;
+    const maxServoRate = isArcade ? 5.2 : isAssisted ? 3.4 : 2.7;
     const actuate = (cur: number, target: number) => {
       let step = (target - cur) * Math.min(1, dt * lagRate);
       const lim = maxServoRate * dt;
@@ -853,7 +853,13 @@ export class FlightPhysics {
       const maxClimbRad = THREE.MathUtils.degToRad(spec.isFighter ? 74 : 46);
       const maxDiveRad = THREE.MathUtils.degToRad(spec.isFighter ? -64 : -42);
 
-      let pitchAuthority = this.smoothedPitchIn * spec.pitchRate * authority;
+      // v4.1: progressive pitch curve + rate damping for a smooth, weighty
+      // climb/dive transition instead of an abrupt nose snap.
+      const pitchCurve =
+        Math.sign(this.smoothedPitchIn) *
+        Math.pow(Math.abs(this.smoothedPitchIn), 1.18);
+      let pitchAuthority =
+        pitchCurve * spec.pitchRate * authority - this.angVelPitch * 0.16;
 
       // Level-turn horizon support when banked with neutral pitch stick (neither climbs to 40° nor dives!)
       if (Math.abs(currentBankRad) > 0.08 && Math.abs(this.smoothedPitchIn) < 0.12) {
@@ -927,8 +933,11 @@ export class FlightPhysics {
       // =========================================================================
       // REALISTIC 6-DOF SIMULATION MODE (Unrestricted 360° Aerobatics + Manual Trim)
       // =========================================================================
+      const pitchCurveReal =
+        Math.sign(this.smoothedPitchIn) *
+        Math.pow(Math.abs(this.smoothedPitchIn), 1.15);
       pitchRateCmd =
-        (this.smoothedPitchIn + t.elevatorTrim * 0.45) * spec.pitchRate * authority;
+        (pitchCurveReal + t.elevatorTrim * 0.45) * spec.pitchRate * authority;
       rollRateBodyZ = -this.smoothedRollIn * spec.rollRate * authority;
 
       // Natural weathercock & AoA aerodynamic restoring moments + rate damping
@@ -948,7 +957,7 @@ export class FlightPhysics {
       const steerQuat = this.tmpQuat.setFromAxisAngle(this.worldUp, groundSteer * dt);
       t.quaternion.premultiply(steerQuat);
 
-      pitchRateCmd = Math.max(-0.2, this.smoothedPitchIn * spec.pitchRate * authority * 0.85);
+      pitchRateCmd = Math.max(-0.16, this.smoothedPitchIn * spec.pitchRate * authority * 0.72);
       rollRateBodyZ = 0;
       yawRateBodyY = 0;
     }
@@ -979,7 +988,7 @@ export class FlightPhysics {
     // Smooth angular inertia integration
     const pitchBlend = Math.min(
       1,
-      dt * (isArcade ? 13 : clamp(3.6 + this.aeroQ / 260, 3.6, 9.5))
+      dt * (isArcade ? 9.5 : clamp(2.7 + this.aeroQ / 340, 2.7, 6.8))
     );
     const rollBlend = Math.min(
       1,
