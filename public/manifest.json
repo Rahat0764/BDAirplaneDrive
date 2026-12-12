@@ -1,11 +1,1 @@
-{
-  "name": "DREAM FLIGHT — 3D Aviation",
-  "short_name": "Dream Flight",
-  "start_url": "/",
-  "scope": "/",
-  "display": "fullscreen",
-  "orientation": "landscape",
-  "background_color": "#091c3d",
-  "theme_color": "#0d254c",
-  "description": "Peaceful Ghibli-sunlit 3D aviation with dynamic real-time sky, open sea physics, and offline local play."
-}
+{"name":"Tidewing • Dream Flight","short_name":"Tidewing","start_url":"/","scope":"/","display":"fullscreen","orientation":"landscape","background_color":"#102338","theme_color":"#102338","icons":[{"src":"/192.png","sizes":"192x192","type":"image/png"},{"src":"/512.png","sizes":"512x512","type":"image/png"}]}

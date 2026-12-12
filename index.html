@@ -1,29 +1,68 @@
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-    />
-    <meta name="theme-color" content="#0d254c" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="manifest" href="/manifest.json" />
-    <meta
-      name="description"
-      content="DREAM FLIGHT — A peaceful, photorealistic & Ghibli-sunlit 3D web airplane flight experience."
-    />
-    <title>DREAM FLIGHT — Peaceful 3D Cloud & Valley Aviation</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23102f63'/%3E%3Ccircle cx='46' cy='18' r='9' fill='%23f7f4e8'/%3E%3Cpath d='M8 38 L54 24 L36 39 L44 48 L37 50 L27 41 L14 45 Z' fill='%23ffffff'/%3E%3C/svg%3E" />
-  </head>
-  <body>
-    <div id="app">
-      <canvas id="flight-canvas"></canvas>
-      <div id="cloud-veil"></div>
-      <div id="ui-root"></div>
-    </div>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
-</html>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Tidewing • Dream Flight</title><meta name="theme-color" content="#102338"><link rel="manifest" href="/manifest.json">
+<style>
+*{box-sizing:border-box;touch-action:manipulation;-webkit-tap-highlight-color:transparent}body{margin:0;font:15px system-ui,sans-serif;color:white;background:#0b2136;user-select:none;overflow:hidden}
+canvas,main,section,#mist{position:absolute;inset:0;width:100%;height:100%}canvas{touch-action:none}
+[hidden]{display:none!important}button,select{background:#102b44ce;color:white;border:1px solid #ffffff44;border-radius:10px;font:inherit;cursor:pointer;padding:12px 16px;font-weight:600}
+button:hover,button:focus-visible{border-color:#ffd577}button:active{transform:scale(.97)}
+main{background:linear-gradient(90deg,#071c31ed,rgba(10,30,48,.72) 27%,transparent 68%),linear-gradient(0deg,#03182b8f,transparent 38%);padding:5vh max(5vw,env(safe-area-inset-left));display:flex;flex-direction:column;justify-content:space-between}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+small,.label,footer{font:700 11px system-ui;letter-spacing:.16em;text-transform:uppercase}
+header b{text-shadow:0 1px 4px #0b253a;display:flex;align-items:center;gap:11px;letter-spacing:.25em;font-size:12px}
+svg{width:34px;fill:#ffd16a}h1{font:bold italic clamp(54px,7.7vw,122px)/.97 Arial;margin:10px 0 24px;letter-spacing:-.075em}h1 span,small{color:#ffd16a}
+#brief{max-width:min(420px,39vw)}#brief p{min-height:42px;line-height:1.45;color:#e6f1fb;font-size:14px;margin:10px 0 21px}
+#brief select{width:100%;font-size:17px;background:#102941bd}
+.cta{background:#ffca57;color:#102238;border:none;width:100%;font-weight:800;display:flex;align-items:center;justify-content:space-between;padding:16px 21px}
+footer{font-size:10px;color:#deefff}a{color:inherit}
+#settings,#stop{background:#061627a8;display:grid;place-items:center;z-index:4;padding:12px;backdrop-filter:blur(8px)}
+article{width:min(460px,94vw);max-height:90dvh;overflow:auto;background:#0c253cf7;border:1px solid #ffffff30;padding:22px;border-radius:20px;touch-action:pan-y}
+h2{margin:0 0 12px;font-size:26px}label{display:flex;justify-content:space-between;align-items:center;padding:7px 0;font-size:14px}label select{font-size:13px;padding:8px;background:#143854}
+input{accent-color:#ffca57}article p{line-height:1.55;color:#bdcfde;font-size:13px}article button{margin-top:8px}
+#hud{pointer-events:none;padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-left));text-shadow:0 2px 4px #102338a1}
+#hud button,#stick,#thr{pointer-events:auto;touch-action:none}#hud header{align-items:flex-start}
+#hud button,.read{background:#0b223bd6;border:1px solid #ffffff4a;padding:12px;border-radius:11px;font-size:13px}
+.read{font:700 14px ui-monospace,monospace;font-variant-numeric:tabular-nums}
+#info{display:flex;gap:14px}#info span{display:block;color:#adcee1;font-size:10px;letter-spacing:.1em;margin-bottom:4px}
+#guide{position:absolute;top:78px;left:50%;transform:translateX(-50%);text-align:center;max-width:74vw;background:#0a223aca;border-radius:18px;padding:7px 14px;font-weight:600;font-size:13px}
+#stick,#thr,#pads{position:absolute;bottom:max(6vh,env(safe-area-inset-bottom))}
+#stick{left:5%;width:clamp(120px,23vmin,182px);aspect-ratio:1;background:radial-gradient(circle,#14384b25,#10243860);border:1px solid #fff9;border-radius:100%}
+#stick:before,#stick:after{content:'';position:absolute;background:#ffffff59;left:10%;top:50%;width:80%;height:1px}
+#stick:after{transform:rotate(90deg)}#knob{display:block;position:absolute;inset:33%;background:#f9fbffbf;border:2px solid white;border-radius:100%;box-shadow:0 4px 20px #0b254a70}
+#thr{right:5%;height:clamp(140px,31vh,225px);width:48px;overflow:hidden;border-radius:16px;background:#071d3780;border:1px solid #ffffffab}
+#bar{position:absolute;inset:auto 0 0;background:#ffcc5361;border-top:6px solid #ffce58}
+#thr b{position:absolute;top:45%;width:100%;font-size:13px;text-align:center}
+#pads{right:calc(5% + 60px);display:grid;gap:9px}#hud .on{background:#bd6216}
+#tip{position:absolute;bottom:5%;width:100%;left:0;text-align:center;font-size:13px}
+@media(max-height:530px){main{padding-block:3vh}h1{margin:5px 0 12px;font-size:50px}#brief p{font-size:12px;min-height:29px;margin:6px 0 10px}#brief select,.cta,button{padding:10px 13px;font-size:14px}#guide{top:65px}}
+@media(orientation:portrait){main{background:linear-gradient(0deg,#071a30f7,transparent 80%)}#brief{max-width:100%;margin-top:auto;margin-bottom:4vh}h1{font-size:16vw}#info{gap:9px}.read{font-size:12px;padding:8px}#hud button{padding:10px 9px;font-size:12px}#guide{top:85px}#hud header,.row{gap:5px}#hud header{flex-wrap:wrap}footer{font-size:8px}}
+</style></head><body>
+<canvas id="view"></canvas><div id="mist" style="opacity:0;pointer-events:none;background:#e4ecfa"></div>
+<main id="home">
+<header><b><svg viewBox="0 0 40 34"><path d="M0 6h15l5 10 5-10h15L20 32zM13 0h14l-7 12z"/></svg>DREAM FLIGHT</b><button id="tune">Settings</button></header>
+<div id="brief"><small>01 &nbsp; / &nbsp; The Azure Isles</small><h1>TIDE<span>WING</span></h1>
+<select id="mode" aria-label="Flight"><option value="cloud">Cloud passage</option><option value="tour">Free flight</option><option value="race">Island circuit</option><option value="runway">Runway takeoff</option><option value="approach">Landing challenge</option></select>
+<p id="desc">Fly above the forest canopy between tall banks of sunlit clouds.</p>
+<button class="cta" id="fly">Start flight <span>⟶</span></button></div>
+<footer><span id="status">Preparing scenery</span><a href="/classic.html" id="classic">Classic edition ↗</a></footer>
+</main>
+<section id="hud" hidden><header><div class="read" id="info"></div><div class="row"><button id="cam">View</button><button id="pause" aria-label="Pause">Ⅱ</button></div></header>
+<div id="guide"></div><div id="tip">A D · Bank &nbsp; S W · Pitch &nbsp; R F · Power &nbsp; B · Brake &nbsp; C · View</div>
+<div id="touch"><div id="stick"><i id="knob"></i></div><div id="thr"><div id="bar"></div><b id="pct"></b></div><div id="pads"><button id="flaps">Flaps</button><button id="brake">Brake</button></div></div></section>
+<section id="stop" hidden><article><small id="stats"></small><h2 id="reason"></h2><button class="cta" id="resume">Resume →</button><button id="again">Restart</button> <button id="adjust">Settings</button> <button id="exit">Home</button></article></section>
+<section id="settings" hidden><article>
+<h2>Flight settings</h2>
+<label>Handling<select id="handling"><option>Assisted</option><option>Manual</option></select></label>
+<label>Steering<select id="steer"><option>Stick</option><option>Tilt</option></select></label>
+<label>Sensitivity<input id="gain" type="range" min="40" max="160" value="100" step="5"></label>
+<label>Pull down to climb<input type="checkbox" checked id="invert"></label>
+<label>Resolution<select id="res"><option>Adaptive</option><option>Economy</option><option>Native</option><option>Ultra</option></select></label>
+<label>Shadows<select id="shadows"><option value="0">Off</option><option selected value="1024">Soft · 1K</option><option value="2048">Fine · 2K</option><option value="4096">Ultra · 4K</option></select></label>
+<label>Clouds & forest<select id="detail"><option>High</option><option>Light</option></select></label>
+<label>Paint<select id="paint"><option value="#ef4423">Vermilion</option><option value="#186ed1">Ocean</option><option value="#ffb215">Marigold</option></select></label>
+<label>Engine audio<input type="checkbox" id="sound" checked></label>
+<label>Frame counter<input type="checkbox" id="fps"></label>
+<p>Drag to look around. Pull the stick down to climb. In Manual, center the stick to hold bank. For tilt, hold your phone steady when you tap Apply to center it.</p>
+<p>W/S pitch · A/D bank · Q/E rudder · R/F power · G flaps · B brake · C camera · Esc pause. Gamepad left stick to steer, triggers for power, A brake, Y camera.</p>
+<button class="cta" id="apply">Apply & center →</button></article></section>
+<script type="module" src="/src/tide/main.ts"></script></body></html>

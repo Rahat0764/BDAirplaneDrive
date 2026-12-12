@@ -1,3 +1,31 @@
+# Tidewing · Dream Flight
+
+An original single-player island flight game for modern phones and PCs with WebGL 2. The previous Dream Flight remains available at /classic.html on the hosted build.
+
+## Playing offline
+
+Run npm ci and npm run build. Open dist/Tidewing.html directly in a WebGL 2 browser for standalone play. This file embeds the aircraft, terrain generator and sky textures. Local file storage and motion sensor permissions depend on browser policy. If a mobile file viewer blocks scripts, install the hosted game instead.
+
+For installable offline play, serve dist at the root of an HTTPS origin. Wait for **Offline ready** on first launch, then use the browser's install or home screen action. Test offline at the same address. Localhost also works for development. The standalone edition contains Tidewing only.
+
+## Flying
+
+- Cloud passage starts over farmland. Free flight starts over water. Island circuit requires ten directional crossings. Take off from the runway or fly a landing challenge.
+- The left stick commands bank and pitch in Assisted. Pull down to climb. Manual commands rotation rates. Change sensitivity or invert pitch in Settings. Apply while holding the device steady to center tilt. The touch stick overrides tilt.
+- Keyboard uses W/S for pitch, A/D for bank and ground steering, Q/E for rudder, R/F for power, G for flaps, B for brakes, C for view and Escape to pause. Drag to look around.
+- Standard gamepad uses the left stick, analog triggers, A brake, Y camera and Start to pause.
+- Start with Adaptive resolution, 1K shadows and High detail. On slower devices use Light and disable shadows. Ultra can draw up to 12 megapixels and is intended for fast GPUs.
+
+## Implementation and checks
+
+The fixed 120 Hz flight model approximates lift, induced drag, power, pitch inertia and coordinated turns. This is an entertainment model. Only terrain and runway contact are simulated. Scenery objects are decorative. Clouds use layered camera-facing textures with distance fades and local mist. Rebuild their embedded WebP data with python scripts/clouds.py if desired (NumPy, SciPy and Pillow). No Python dependencies are needed to play or build.
+
+Run node scripts/check-flight.mjs for flight dynamics, runway, landing and gate checks, and node scripts/check-controls.mjs for the classic controls.
+
+---
+
+## Classic edition documentation
+
 # ✈️ DREAM FLIGHT
 
 **DREAM FLIGHT** is a peaceful, photorealistic, web-based 3D airplane flight experience built with **TypeScript, Three.js, Vite, and custom WebGL shaders**.

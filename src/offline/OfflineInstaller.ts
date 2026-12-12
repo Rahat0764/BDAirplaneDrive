@@ -42,6 +42,7 @@ export class OfflineInstaller {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
 
+    if (location.pathname.endsWith('classic.html')) return;
     const alreadyFlagged = localStorage.getItem(INSTALL_FLAG_KEY) === '1';
     if (alreadyFlagged && 'caches' in window) {
       try {
