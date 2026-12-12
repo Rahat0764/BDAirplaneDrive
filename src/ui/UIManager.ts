@@ -112,7 +112,9 @@ export class UIManager {
     return this.inMenu;
   }
 
+  private releaseTouch = () => {};
   public openMenu(pausedFromFlight = false): void {
+    this.releaseTouch();
     this.inMenu = true;
     this.focusedCardIdx = 0;
     this.menuOverlayEl.classList.remove('hidden');
@@ -489,6 +491,7 @@ export class UIManager {
     document.getElementById('btn-hud-cam')!.addEventListener('click', () => {
       this.audio.playUiChime();
       const next = this.cameraSys.cycleMode();
+      this.hooks.onPersistSettings?.();
       this.showToast(`Camera: ${CAMERA_LABELS[next]}`, 'camera');
     });
 
@@ -549,6 +552,7 @@ export class UIManager {
     this.joyZoneEl.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       this.audio.unlockAndStart();
+      if (joyPointerId !== null) return;
       joyPointerId = e.pointerId;
       this.joyZoneEl.setPointerCapture(e.pointerId);
       this.joyZoneEl.classList.add('active');
@@ -561,8 +565,8 @@ export class UIManager {
       updateStick(e.clientX, e.clientY);
     });
 
-    const resetStick = (e: PointerEvent) => {
-      if (e.pointerId !== joyPointerId) return;
+    const resetStick = (e?: PointerEvent) => {
+      if (e && e.pointerId !== joyPointerId) return;
       joyPointerId = null;
       this.joyZoneEl.classList.remove('active');
       this.joyKnobEl.style.transform = 'translate(-50%, -50%)';
@@ -572,6 +576,8 @@ export class UIManager {
     this.joyZoneEl.addEventListener('pointerup', resetStick);
     this.joyZoneEl.addEventListener('pointercancel', resetStick);
 
+    this.joyZoneEl.addEventListener('lostpointercapture', resetStick);
+    const releases: Array<() => void> = [];
     // Dedicated Touch Rudder (Yaw L / Yaw R)
     const bindHoldYaw = (btnId: string, dir: number) => {
       const btn = document.getElementById(btnId)!;
@@ -586,6 +592,7 @@ export class UIManager {
         if (this.input.touchYaw === dir) this.input.touchYaw = 0;
         btn.classList.remove('active');
       };
+      releases.push(release);
       btn.addEventListener('pointerup', release);
       btn.addEventListener('pointercancel', release);
       btn.addEventListener('pointerleave', release);
@@ -598,6 +605,7 @@ export class UIManager {
       e.stopPropagation();
       this.audio.playUiChime();
       const next = this.cameraSys.cycleMode();
+      this.hooks.onPersistSettings?.();
       this.showToast(`Camera: ${CAMERA_LABELS[next]}`, 'camera');
     });
     document.getElementById('btn-touch-weather')!.addEventListener('pointerdown', (e) => {
@@ -620,6 +628,7 @@ export class UIManager {
     thrTrack.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       this.audio.unlockAndStart();
+      if (thrPointerId !== null) return;
       thrPointerId = e.pointerId;
       thrTrack.setPointerCapture(e.pointerId);
       updateThrottleFromY(e.clientY);
@@ -636,6 +645,7 @@ export class UIManager {
     };
     thrTrack.addEventListener('pointerup', endThr);
     thrTrack.addEventListener('pointercancel', endThr);
+    thrTrack.addEventListener('lostpointercapture', endThr);
 
     this.airbrakeTouchBtn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
@@ -647,6 +657,17 @@ export class UIManager {
       this.input.touchAirbrake = false;
       this.airbrakeTouchBtn.classList.remove('active');
     };
+    this.releaseTouch = () => {
+      resetStick();
+      thrPointerId = null;
+      this.input.touchThrottleDirect = null;
+      releases.forEach(release => release());
+      releaseBrake();
+    };
+    window.addEventListener('blur', this.releaseTouch);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.releaseTouch();
+    });
     this.airbrakeTouchBtn.addEventListener('pointerup', releaseBrake);
     this.airbrakeTouchBtn.addEventListener('pointercancel', releaseBrake);
     this.airbrakeTouchBtn.addEventListener('pointerleave', releaseBrake);

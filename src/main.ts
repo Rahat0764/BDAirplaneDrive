@@ -1,3 +1,4 @@
+import { prepareCloudTexture } from './world/CloudBake';
 import './style.css';
 import * as THREE from 'three';
 import { AIRCRAFT_ORDER, AIRCRAFT_SPECS, AircraftModel } from './aircraft/AircraftModel';
@@ -74,7 +75,10 @@ class DreamFlightApp {
 
   private flightStarted = false;
 
-  constructor(installer: OfflineInstaller) {
+  private readonly mobile = matchMedia('(pointer: coarse)').matches;
+  private hudTimer = 0;
+
+  constructor(installer: OfflineInstaller, cloudPixels?: Uint8Array<ArrayBuffer>) {
     const canvas = document.getElementById('flight-canvas') as HTMLCanvasElement;
     const saved = loadSavedSettings();
     this.activeGraphicsId = saved.graphics ?? detectRecommendedGraphicsPreset();
@@ -84,7 +88,7 @@ class DreamFlightApp {
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: !this.mobile || initialQuality.id !== 'low',
       powerPreference: 'high-performance',
       stencil: false,
       depth: true,
@@ -99,12 +103,16 @@ class DreamFlightApp {
     this.scene = new THREE.Scene();
 
     this.sky = new SkyAtmosphere(this.renderer, this.scene, initialQuality);
-    this.clouds = new CloudSystem(this.scene, initialQuality);
+    this.clouds = new CloudSystem(this.scene, initialQuality, cloudPixels);
     this.weatherFx = new WeatherFX(this.scene);
     this.terrain = new TerrainSystem(this.scene, initialQuality);
     this.aircraft = new AircraftModel(this.scene);
     this.physics = new FlightPhysics();
     this.cameraSys = new CameraSystem(window.innerWidth / Math.max(1, window.innerHeight));
+    const camera = saved.cameraMode;
+    if (camera === "chase" || camera === "cinematic" || camera === "cockpit" || camera === "freelook") {
+      this.cameraSys.setMode(camera);
+    }
     this.audio = new AudioSystem();
     this.gameplay = new GameplayManager(this.scene);
 
@@ -220,6 +228,8 @@ class DreamFlightApp {
     window.addEventListener('contextmenu', (e) => e.preventDefault());
 
     (window as unknown as Record<string, unknown>).__DREAM_FLIGHT__ = {
+      cloudBake: cloudPixels ? 'webgpu' : 'cpu',
+      getDrawCalls: () => this.renderer.info.render.calls,
       getTelemetry: () => this.physics.telemetry,
       getAtmosphere: () => this.activeAtmosphereId,
       getWeather: () => this.activeWeatherId,
@@ -227,6 +237,10 @@ class DreamFlightApp {
       getFps: () => this.currentFps,
     };
 
+    document.addEventListener("visibilitychange", () => {
+      this.clock.getDelta();
+      this.fpsFrames = this.fpsAccumTime = 0;
+    });
     this.clock.start();
     this.renderer.setAnimationLoop(() => this.tick());
   }
@@ -321,7 +335,9 @@ class DreamFlightApp {
   private updateRendererSize(): void {
     const q = GRAPHICS_PRESETS[this.activeGraphicsId];
     const targetDpr = Math.min(window.devicePixelRatio || 1, q.maxDpr) * this.adaptiveDprScale;
-    this.renderer.setPixelRatio(Math.max(0.75, targetDpr));
+    const budget = q.id === 'low' ? 900000 : q.id === 'medium' ? 1500000 : 2600000;
+    const cap = this.mobile ? Math.sqrt(budget / Math.max(1, innerWidth * innerHeight)) : Infinity;
+    this.renderer.setPixelRatio(Math.min(cap, Math.max(0.6, targetDpr)));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
   }
 
@@ -352,9 +368,11 @@ class DreamFlightApp {
   }
 
   private tick(): void {
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    if (document.hidden) return;
+    const frameTime = this.clock.getDelta();
+    const dt = Math.min(frameTime, 0.05);
     this.elapsed += dt;
-    this.updateAdaptivePerformance(dt);
+    this.updateAdaptivePerformance(frameTime);
 
     // Periodically sync real-time day-night clock smoothly every 15 seconds when Auto is enabled
     if (this.autoDayNight && this.elapsed - this.lastAutoSyncElapsed > 15.0) {
@@ -384,6 +402,7 @@ class DreamFlightApp {
 
     if (!inMenu && inputs.switchCamera) {
       const nextCam = this.cameraSys.cycleMode();
+      this.persistSettings();
       this.ui.showToast(`Camera: ${CAMERA_LABELS[nextCam]}`, 'camera');
     }
 
@@ -497,7 +516,7 @@ class DreamFlightApp {
 
     const telem = this.physics.telemetry;
 
-    this.aircraft.update(dt, this.elapsed, telem, preset.nightLights);
+    this.aircraft.update(dt, this.elapsed, telem, preset.nightLights, this.flightStarted && this.cameraSys.getMode() === 'cockpit');
     this.cameraSys.update(dt, telem, this.aircraft, inputs, inMenu && !this.flightStarted);
     this.sky.update(this.elapsed, telem.position);
     this.clouds.update(dt, this.elapsed, telem.position, cloudDensity);
@@ -508,7 +527,11 @@ class DreamFlightApp {
       this.audio.playUiChime(true)
     );
     this.audio.update(dt, telem, inMenu && this.flightStarted, inMenu);
-    this.ui.update(telem, gpStatus, inputs.activeSource);
+    this.hudTimer -= frameTime;
+    if (this.hudTimer <= 0) {
+      this.ui.update(telem, gpStatus, inputs.activeSource);
+      this.hudTimer = 1 / (this.mobile ? 20 : 30);
+    }
 
     this.renderer.render(this.scene, this.cameraSys.camera);
   }
@@ -516,6 +539,7 @@ class DreamFlightApp {
 
 window.addEventListener('DOMContentLoaded', async () => {
   const installer = new OfflineInstaller();
-  await installer.ensureInstalledToBrowser();
-  new DreamFlightApp(installer);
+  const cloudPixels = prepareCloudTexture();
+  await installer.ensureInstalledToBrowser().catch(() => {});
+  new DreamFlightApp(installer, await cloudPixels);
 });

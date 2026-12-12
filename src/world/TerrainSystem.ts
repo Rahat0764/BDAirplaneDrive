@@ -903,6 +903,31 @@ export class TerrainSystem {
     ctx.fillStyle = '#2d3138';
     ctx.fillRect(0, 0, 256, 2048);
 
+    // Bake surface wear into the existing atlas, with no additional draw calls.
+    for (let i = 0; i < 18000; i++) {
+      ctx.fillStyle = i % 2 ? 'rgba(255,255,255,.065)' : 'rgba(0,0,0,.16)';
+      ctx.fillRect(hash2(i, 25) * 256, hash2(i, 26) * 2048, 2, 1);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,.17)';
+    for (let y = 0; y < 2048; y += 46) ctx.fillRect(0, y, 256, 1);
+    for (const end of [0, 1]) {
+      ctx.save();
+      ctx.translate(128, end ? 2048 : 0);
+      if (!end) ctx.rotate(Math.PI);
+      ctx.fillStyle = 'rgba(7,9,13,.075)';
+      for (let i = 0; i < 115; i++) {
+        const offset = (hash2(i, 31) - .5) * 38;
+        const y = -240 - hash2(i, 32) * 360;
+        for (const side of [-1, 1]) ctx.fillRect(offset + side * 13, y, 2, -hash2(i, 33) * 180);
+      }
+      ctx.fillStyle = '#e3e6dc';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 64px sans-serif';
+      ctx.scale(1, 0.65);
+      ctx.fillText(end ? '36' : '18', 0, -196);
+      ctx.restore();
+    }
+
     ctx.fillStyle = '#f1f5f9';
     ctx.fillRect(12, 30, 5, 1988);
     ctx.fillRect(239, 30, 5, 1988);
@@ -918,7 +943,7 @@ export class TerrainSystem {
     ctx.fillRect(48, 1628, 28, 110);
     ctx.fillRect(180, 1628, 28, 110);
 
-    for (let y = 180; y < 1860; y += 76) {
+    for (let y = 208; y < 1810; y += 76) {
       ctx.fillRect(124, y, 8, 42);
     }
 
@@ -986,6 +1011,28 @@ export class TerrainSystem {
     );
     towerCab.position.set(cx + 66, cy + 24.5, cz + 92);
     this.airportGroup.add(towerCab);
+
+    const trim = new THREE.MeshStandardMaterial({ color: 0x384654, roughness: 0.48 });
+    const gallery = new THREE.InstancedMesh(new THREE.BoxGeometry(), trim, 22);
+    const section = new THREE.Object3D();
+    let part = 0;
+    const addPart = (x: number, y: number, z: number, w: number, h: number, d: number) => {
+      section.position.set(cx + x, cy + y, cz + z);
+      section.scale.set(w, h, d);
+      section.updateMatrix();
+      gallery.setMatrixAt(part++, section.matrix);
+    };
+    addPart(66, 27.3, 92, 14.6, 0.55, 14.6);
+    addPart(66, 21.8, 92, 14, 0.55, 14);
+    for (let h = 0; h < 2; h++) {
+      for (let door = 0; door < 5; door++) {
+        const z = -30 + h * 48 + door * 5;
+        addPart(55.94, 3.75, z, 0.16, 7.45, 4.8);
+        addPart(55.84, 6.25, z, 0.13, 1.15, 4.6);
+      }
+    }
+    gallery.castShadow = true;
+    this.airportGroup.add(gallery);
 
     // Orange & White Windsock beside Runway 36 threshold
     const pole = new THREE.Mesh(

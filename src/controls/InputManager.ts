@@ -233,6 +233,8 @@ export class InputManager {
 
     window.addEventListener('blur', () => {
       this.keys.clear();
+      this.pointerDraggingLook = false;
+      this.lookPointerId = null;
     });
   }
 
@@ -449,12 +451,20 @@ export class InputManager {
       airbrake = true;
     }
 
-    // Touch controls with smooth progressive response curve
-    if (Math.abs(this.touchStickX) > 0.01 || Math.abs(this.touchStickY) > 0.01) {
-      const curveX = Math.sign(this.touchStickX) * Math.pow(Math.abs(this.touchStickX), 1.28);
-      const curveY = Math.sign(this.touchStickY) * Math.pow(Math.abs(this.touchStickY), 1.28);
-      roll += curveX * this.settings.sensitivity;
-      pitch += curveY * this.settings.sensitivity;
+    // Hold X for fine corrections on final approach.
+    if (this.keys.has('KeyX')) {
+      pitch *= 0.38;
+      roll *= 0.38;
+      yaw *= 0.38;
+    }
+
+    // Remap the radial dead zone without bending diagonal inputs.
+    const radius = Math.hypot(this.touchStickX, this.touchStickY);
+    if (radius > 0.075) {
+      const travel = Math.min(1, (radius - 0.075) / 0.925);
+      const gain = travel * (0.55 + 0.45 * travel * travel) * this.settings.sensitivity / radius;
+      roll += this.touchStickX * gain;
+      pitch += this.touchStickY * gain;
       this.activeSource = 'touch';
     }
     if (Math.abs(this.touchYaw) > 0.01) {

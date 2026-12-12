@@ -254,9 +254,9 @@ export class CloudSystem {
   private currentQuality: GraphicsConfig;
   private currentMode: GameplayModeId = 'free_flight';
 
-  constructor(scene: THREE.Scene, quality: GraphicsConfig) {
+  constructor(scene: THREE.Scene, quality: GraphicsConfig, pixels?: Uint8Array<ArrayBuffer>) {
     this.currentQuality = quality;
-    this.puffTexture = this.generateGhibliCumulusPuffTexture(256);
+    this.puffTexture = pixels ? this.makePuffTexture(pixels, 512) : this.generateGhibliCumulusPuffTexture(256);
 
     this.puffMaterial = new THREE.ShaderMaterial({
       vertexShader: GHIBLI_PUFF_VERT,
@@ -400,6 +400,10 @@ export class CloudSystem {
       }
     }
 
+    return this.makePuffTexture(data, size);
+  }
+
+  private makePuffTexture(data: Uint8Array<ArrayBuffer>, size: number): THREE.DataTexture {
     const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
@@ -564,14 +568,15 @@ export class CloudSystem {
 
         if (c.kind === 'canyon_tower' || c.kind === 'castle') {
           const hCurve = Math.pow(frac, 0.86);
-          oy = hCurve * c.height;
+          // Stagger billows and lean the crown with the prevailing wind.
+          oy = Math.max(0, hCurve * c.height + (r2 - 0.5) * c.radius * 0.52);
           const radialSpread = c.radius * (1.02 - hCurve * 0.54);
           const ang = r1 * Math.PI * 2 + frac * 4.4;
           const rad = radialSpread * (0.2 + 0.78 * Math.sqrt(r2));
-          ox = Math.cos(ang) * rad;
+          ox = Math.cos(ang) * rad + hCurve * c.height * 0.12;
           oz = Math.sin(ang) * rad;
-          puffSize = c.radius * (1.28 - hCurve * 0.42) * (0.85 + 0.35 * r3);
-          aspect = 1.18 - hCurve * 0.16;
+          puffSize = c.radius * (1.32 - hCurve * 0.24) * (0.84 + 0.46 * r3);
+          aspect = 0.80 + r2 * 0.62;
         } else if (c.kind === 'blanket') {
           const ang = r1 * Math.PI * 2;
           const rad = c.radius * Math.sqrt(r2);
@@ -602,7 +607,7 @@ export class CloudSystem {
           macroNormalBias: macroBias,
           heightFraction: clamp(oy / Math.max(c.height, 1), 0, 1),
           seed: r1 * 10 + r2,
-          rotation: (r3 - 0.5) * 0.65,
+          rotation: (r3 - 0.5) * 1.15,
           opacity: 0.78 + 0.2 * (1.0 - Math.abs(frac - 0.5)),
         });
       }

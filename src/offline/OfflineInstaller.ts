@@ -1,5 +1,5 @@
-const CACHE_NAME = 'dream-flight-offline-v2';
-const INSTALL_FLAG_KEY = 'dream_flight_installed_v2';
+const CACHE_NAME = 'dream-flight-offline-v3';
+const INSTALL_FLAG_KEY = 'dream_flight_installed_v3';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;

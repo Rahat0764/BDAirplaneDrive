@@ -222,9 +222,9 @@ export class AircraftModel {
 
   private createAirfoilExtrude(chord: number, thickness: number, span: number, taper = 0.72): THREE.BufferGeometry {
     const shape = new THREE.Shape();
-    const steps = 18;
+    const steps = 24;
     for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
+      const t = (1 - Math.cos(Math.PI * i / steps)) * 0.5;
       const x = (0.32 - t) * chord;
       const yt =
         5 *
@@ -235,7 +235,7 @@ export class AircraftModel {
       else shape.lineTo(x, yt + camber);
     }
     for (let i = steps; i >= 0; i--) {
-      const t = i / steps;
+      const t = (1 - Math.cos(Math.PI * i / steps)) * 0.5;
       const x = (0.32 - t) * chord;
       const yt =
         5 *
@@ -250,7 +250,7 @@ export class AircraftModel {
       bevelEnabled: true,
       bevelSegments: 2,
       steps: 8,
-      bevelSize: 0.025,
+      bevelSize: 0.009,
       bevelThickness: 0.03,
     });
 
@@ -268,13 +268,67 @@ export class AircraftModel {
     return geo;
   }
 
+  private exteriorShell: THREE.Mesh[] = [];
+  private panel = document.createElement('canvas');
+  private panelMap = new THREE.CanvasTexture(this.panel);
+  private panelTime = -1;
+
+  private updatePanel(t: FlightTelemetry, elapsed: number): void {
+    if (elapsed - this.panelTime < 0.1) return;
+    this.panelTime = elapsed;
+    const c = this.panel.getContext('2d')!;
+    c.fillStyle = '#091723';
+    c.fillRect(0, 0, 384, 112);
+    c.save();
+    c.beginPath();
+    c.rect(4, 4, 172, 104);
+    c.clip();
+    c.translate(90, 56);
+    c.rotate(-THREE.MathUtils.degToRad(t.rollDeg));
+    c.translate(0, clamp(t.pitchDeg * 2, -112, 112));
+    c.fillStyle = '#2779b4';
+    c.fillRect(-256, -256, 512, 256);
+    c.fillStyle = '#8b5932';
+    c.fillRect(-256, 0, 512, 256);
+    c.fillStyle = '#ffffff';
+    for (let i = -4; i <= 4; i++) {
+      const w = i === 0 ? 220 : i % 2 ? 12 : 24;
+      c.fillRect(-w, i * 10, 2*w, 2);
+    }
+    c.restore();
+    c.fillStyle = '#ffce48';
+    for (const x of [48, 102]) c.fillRect(x, 54, 30, 5);
+    c.fillRect(87, 53, 6, 6);
+    c.font = 'bold 24px monospace';
+    c.fillStyle = '#73f5cb';
+    c.fillText(Math.round(t.airspeedKts) + ' KT', 208, 32);
+    c.fillText(Math.round(t.altitudeFt) + ' FT', 208, 65);
+    c.fillStyle = '#f6f8ff';
+    c.fillText('HDG ' + (Math.round(t.headingDeg) + 360) % 360, 208, 98);
+    this.panelMap.needsUpdate = true;
+  }
+
+  private releaseModel(): void {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    this.modelGroup.traverse(obj => {
+      if (obj instanceof THREE.Mesh) {
+        geometries.add(obj.geometry);
+        for (const m of [obj.material].flat()) materials.add(m);
+      }
+    });
+    geometries.forEach(g => g.dispose());
+    materials.forEach(m => m.dispose());
+    this.propBlurMat?.map?.dispose();
+    this.landingSpot?.dispose();
+    this.modelGroup.clear();
+  }
+
   public buildVariant(variant: AircraftVariantId): void {
     this.currentVariant = variant;
     const spec = AIRCRAFT_SPECS[variant];
 
-    while (this.modelGroup.children.length > 0) {
-      this.modelGroup.remove(this.modelGroup.children[0]);
-    }
+    this.releaseModel();
     this.propHub = new THREE.Group();
     this.leftAileronPivot = new THREE.Group();
     this.rightAileronPivot = new THREE.Group();
@@ -355,17 +409,19 @@ export class AircraftModel {
     this.modelGroup.add(fuselage);
 
     // Sculpted side livery chevron stripe + gold pinstripe
-    const stripeGeo = new THREE.BoxGeometry(1.33, 0.13, 5.5);
-    const stripeMesh = new THREE.Mesh(stripeGeo, accentMat);
-    stripeMesh.position.set(0, 0.02, 0.32);
-    this.modelGroup.add(stripeMesh);
-
-    const pinStripe = new THREE.Mesh(
-      new THREE.BoxGeometry(1.34, 0.032, 5.2),
-      new THREE.MeshStandardMaterial({ color: 0xf4c96b, roughness: 0.25, metalness: 0.6 })
-    );
-    pinStripe.position.set(0, 0.11, 0.35);
-    this.modelGroup.add(pinStripe);
+    // Wrap both paint bands around the tapered fuselage instead of projecting box corners.
+    const gold = new THREE.MeshStandardMaterial({ color: 0xf4c96b, metalness: 0.4 });
+    for (const side of [-1, 1]) {
+      const profile = fuseProfile.slice(1,-1).map(v => new THREE.Vector2(v.x + 0.005, v.y));
+      const band = (offset: number, width: number, material: THREE.Material) => {
+        const geometry = new THREE.LatheGeometry(profile, 6, side * Math.PI / 2 + offset, width);
+        geometry.rotateX(Math.PI / 2);
+        geometry.scale(0.95, 1.04, 1);
+        this.modelGroup.add(new THREE.Mesh(geometry, material));
+      };
+      band(-0.11, 0.22, accentMat);
+      band(side * 0.16 - 0.02, 0.04, gold);
+    }
 
     // Cowling air intake + twin chrome exhaust pipes + dorsal antenna
     const intake = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.18, 0.45), darkTrimMat);
@@ -396,19 +452,18 @@ export class AircraftModel {
     dash.position.set(0, 0.56, -1.12);
     cockpitGroup.add(dash);
 
-    const pfdScreen = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.34, 0.2),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+    this.panel.width = 384;
+    this.panel.height = 112;
+    this.panelTime = -1;
+    this.panelMap.colorSpace = THREE.SRGBColorSpace;
+    this.panelMap.generateMipmaps = false;
+    this.panelMap.minFilter = THREE.LinearFilter;
+    const instruments = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.54, 0.16),
+      new THREE.MeshBasicMaterial({ map: this.panelMap, toneMapped: false })
     );
-    pfdScreen.position.set(-0.17, 0.59, -0.96);
-    cockpitGroup.add(pfdScreen);
-
-    const mfdScreen = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.32, 0.2),
-      new THREE.MeshBasicMaterial({ color: 0x34d399 })
-    );
-    mfdScreen.position.set(0.19, 0.59, -0.96);
-    cockpitGroup.add(mfdScreen);
+    instruments.position.set(0, 0.658, -0.96);
+    cockpitGroup.add(instruments);
 
     // Pilot seat, shoulders, aviator helmet, goggles & scarf
     const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.62, 0.14), darkTrimMat);
@@ -451,6 +506,8 @@ export class AircraftModel {
     const canopy = new THREE.Mesh(canopyGeo, glassCanopyMat);
     canopy.position.set(0, 0.44, -0.38);
     this.modelGroup.add(canopy);
+    // The lathed exterior is solid across the cabin. Keep it out of the pilot view.
+    this.exteriorShell = [fuselage, canopy];
 
     const canopyArch = new THREE.Mesh(
       new THREE.TorusGeometry(0.56, 0.025, 8, 24, Math.PI),
@@ -475,11 +532,12 @@ export class AircraftModel {
     const dihedral = isHighWing ? 0.02 : 0.068;
     const chord = variant === 'albatross' ? 1.32 : 1.58;
 
+    const taper = variant === 'albatross' ? 0.55 : 0.68;
     const rightWingGeo = this.createAirfoilExtrude(
       chord,
       0.13,
       halfSpan - 0.42,
-      variant === 'albatross' ? 0.55 : 0.68
+      taper
     );
     const rightWing = new THREE.Mesh(rightWingGeo, bodyPaintMat);
     rightWing.castShadow = true;
@@ -538,17 +596,21 @@ export class AircraftModel {
       this.modelGroup.add(lStrut);
     }
 
-    const ailSpan = halfSpan * 0.36;
-    const ailGeo = new THREE.BoxGeometry(ailSpan, 0.055, 0.32);
-    ailGeo.translate(0, 0, 0.16);
-
-    this.rightAileronPivot.position.set(halfSpan * 0.62, -0.01, chord * 0.62);
-    this.rightAileronPivot.add(new THREE.Mesh(ailGeo, accentMat));
-    rightWingHolder.add(this.rightAileronPivot);
-
-    this.leftAileronPivot.position.set(-halfSpan * 0.62, -0.01, chord * 0.62);
-    this.leftAileronPivot.add(new THREE.Mesh(ailGeo, accentMat));
-    leftWingHolder.add(this.leftAileronPivot);
+    // Follow the swept trailing edge at both ends of each hinge.
+    const span = halfSpan - 0.42;
+    const slope = chord * (0.18 - 0.68 * (1 - taper)) / span;
+    const hingeX = span * 0.69;
+    const ailGeo = new THREE.BoxGeometry(span * 0.38, 0.04, 0.21);
+    ailGeo.translate(0, 0, 0.105);
+    for (const side of [-1, 1]) {
+      const mount = new THREE.Group();
+      mount.position.set(side * hingeX, 0, chord * 0.68 + slope * hingeX - 0.035);
+      mount.rotation.y = -side * Math.atan(slope);
+      const pivot = side > 0 ? this.rightAileronPivot : this.leftAileronPivot;
+      pivot.add(new THREE.Mesh(ailGeo, accentMat));
+      mount.add(pivot);
+      (side > 0 ? rightWingHolder : leftWingHolder).add(mount);
+    }
 
     const spoilerGeo = new THREE.BoxGeometry(halfSpan * 0.28, 0.032, 0.22);
     spoilerGeo.translate(0, 0, 0.11);
@@ -666,10 +728,15 @@ export class AircraftModel {
       const pivot = new THREE.Group();
       pivot.position.set(xOffset, -0.32, zOffset);
 
-      const strutLen = isNose ? 0.78 : 0.84;
+      // Physics places the origin 1.18 m above the surface with the gear down.
+      const strutLen = isNose ? 0.65 : 0.61;
       const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, strutLen, 10), chromeMat);
       strut.position.y = -strutLen * 0.5;
-      if (!isNose) strut.rotation.z = xOffset > 0 ? -0.18 : 0.18;
+      if (!isNose) {
+        strut.rotation.z = Math.sign(xOffset) * Math.atan2(0.15, strutLen);
+        strut.scale.y = Math.hypot(strutLen, 0.15) / strutLen;
+        strut.position.x = Math.sign(xOffset) * 0.075;
+      }
       pivot.add(strut);
 
       const wheelX = isNose ? 0 : xOffset > 0 ? 0.15 : -0.15;
@@ -680,9 +747,9 @@ export class AircraftModel {
       pivot.add(wheel);
 
       const pantGeo = new THREE.SphereGeometry(wheelRadius * 0.96, 14, 10);
-      pantGeo.scale(0.65, 0.72, 1.92);
+      pantGeo.scale(0.52, 0.58, 1.70);
       const pant = new THREE.Mesh(pantGeo, bodyPaintMat);
-      pant.position.set(wheelX, -strutLen + 0.05, 0.03);
+      pant.position.set(wheelX, -strutLen + 0.12, 0.03);
       pivot.add(pant);
 
       return pivot;
@@ -768,10 +835,12 @@ export class AircraftModel {
     this.modelGroup.visible = visible;
   }
 
-  public update(dt: number, elapsed: number, telemetry: FlightTelemetry, nightLights: number): void {
+  public update(dt: number, elapsed: number, telemetry: FlightTelemetry, nightLights: number, cockpit = false): void {
+    for (const mesh of this.exteriorShell) mesh.visible = !cockpit;
+    if (cockpit || this.panelTime < 0) this.updatePanel(telemetry, elapsed);
     this.root.position.copy(telemetry.position);
     this.root.quaternion.copy(telemetry.quaternion);
-    this.root.updateMatrixWorld();
+    this.root.updateWorldMatrix(true, false);
 
     const spinSpeed = 14 + telemetry.rpmNormalized * 52;
     this.propHub.rotation.z += spinSpeed * dt;
@@ -832,6 +901,7 @@ export class AircraftModel {
 
   private updateWaterSpray(dt: number, telemetry: FlightTelemetry): void {
     const intensity = telemetry.waterSkimIntensity;
+    if (intensity <= 0.06 && !this.sprayMesh.visible) return;
     if (intensity > 0.06) {
       this.tmpBackVec.copy(telemetry.forward).negate();
       this.tmpSideVec.crossVectors(telemetry.forward, telemetry.up).normalize();
@@ -891,6 +961,8 @@ export class AircraftModel {
     this.rightTrailGeo.dispose();
     this.trailMat.dispose();
     this.sprayMesh.geometry.dispose();
+    this.releaseModel();
+    this.panelMap.dispose();
     this.panelBumpTex.dispose();
   }
 }

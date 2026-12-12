@@ -68,3 +68,11 @@ npm run preview
 ```
 
 Configured out-of-the-box for static deployment on **Vercel** via [`vercel.json`](./vercel.json).
+
+### Flight detail and mobile controls
+
+- Hold **X** while steering with the keyboard for 38% pitch, roll and yaw authority. The touch stick has a 7.5% radial dead zone and progressive travel. Changing tabs or pausing releases touch controls.
+- Press **C** to cycle cameras. Cockpit instruments show the horizon, airspeed in knots, altitude in feet and heading. The selected camera persists between sessions.
+- WebGL renders the scene. On supported devices WebGPU compute bakes the cloud normal and opacity map once at startup. Open with `?webgpu=off` to force CPU generation. Check `window.__DREAM_FLIGHT__.cloudBake` and `window.__DREAM_FLIGHT__.getDrawCalls()` in the browser console.
+- Coarse-pointer devices cap the drawing buffer at approximately 0.9, 1.5 or 2.6 megapixels depending on quality. Low disables MSAA at startup. Reload after switching to Low to change the context setting.
+- Run `node scripts/check-controls.mjs` for input checks and `npm run build` for type checking and production packaging.
