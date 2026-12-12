@@ -1,62 +1,46 @@
-import { AIRCRAFT_SPECS } from '../aircraft/AircraftModel';
-import { AircraftVariantId, AudioSettings, CameraModeId, FlightTelemetry } from '../types';
+import { AudioSettings, FlightTelemetry } from '../types';
 import { clamp } from '../utils/noise';
 
-const AUDIO_STORAGE_KEY = 'dream_flight_audio_v4';
+const AUDIO_STORAGE_KEY = 'dream_flight_audio_v1';
 
-const AMBIENT_CHORDS: number[][] = [
-  [146.83, 220.0, 293.66, 369.99],
-  [130.81, 196.0, 261.63, 329.63],
-  [164.81, 246.94, 329.63, 392.0],
-  [110.0, 164.81, 220.0, 261.63],
+// Peaceful F-Lydian / D-minor9 dreamy chord voicings (Hz) — 100% original procedural composition
+const DREAM_CHORDS: number[][] = [
+  [174.61, 261.63, 329.63, 392.0],  // Fmaj7
+  [146.83, 220.0, 261.63, 329.63],  // Dm9
+  [196.0, 293.66, 349.23, 440.0],   // G6/9
+  [130.81, 196.0, 246.94, 329.63],  // Cmaj7
 ];
+
+const MELODY_NOTES: number[] = [523.25, 587.33, 659.25, 783.99, 880.0, 659.25, 587.33, 440.0];
 
 export class AudioSystem {
   public settings: AudioSettings = {
     masterEnabled: true,
-    masterVolume: 0.9,
-    engineVolume: 0.54,
-    combatVolume: 0.65,
-    cockpitAlertsVolume: 0.6,
-    ambientVolume: 0.52,
-    musicVolume: 0.34,
+    engineVolume: 0.42,
+    ambientVolume: 0.55,
+    musicVolume: 0.48,
     musicMuted: false,
   };
 
   private ctx: AudioContext | null = null;
   private initialized = false;
-  private noiseBuf: AudioBuffer | null = null;
 
-  // Multi-layer Jet / Prop Engine Graph
-  private engineMasterGain!: GainNode;
-  private cockpitMuffleFilter!: BiquadFilterNode;
-  private turbineOsc1!: OscillatorNode;
-  private turbineOsc2!: OscillatorNode;
-  private turbineGain!: GainNode;
-  private jetRoarGain!: GainNode;
-  private jetRoarFilter!: BiquadFilterNode;
-  private afterburnerGain!: GainNode;
-  private afterburnerFilter!: BiquadFilterNode;
+  // Engine nodes
+  private engineGain!: GainNode;
+  private engineOsc1!: OscillatorNode;
+  private engineOsc2!: OscillatorNode;
+  private engineFilter!: BiquadFilterNode;
 
-  // Aerodynamic slipstream wind & ground tire roll
+  // Wind / Ambient nodes
   private windGain!: GainNode;
   private windFilter!: BiquadFilterNode;
-  private tireRollGain!: GainNode;
+  private ambientAirGain!: GainNode;
 
-  // Procedural rain loop (filtered noise, driven by weather rain intensity)
-  private rainGain!: GainNode;
-
-  // Music bus
+  // Generative music bus
   private musicMasterGain!: GainNode;
   private chordIndex = 0;
   private chordTimer = 0;
-
-  // Tactical Seeker / Threat Warning Timers
-  private lockState: 'NONE' | 'TRACKING' | 'LOCKED' = 'NONE';
-  private incomingThreat = false;
-  private tonePulseTimer = 0;
-  private gpwsCooldown = 0;
-  private prevAfterburner = false;
+  private noteTimer = 2.5;
 
   constructor() {
     this.loadSettings();
@@ -83,13 +67,13 @@ export class AudioSystem {
 
   public unlockAndStart(): void {
     if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.setupGraph();
       this.initialized = true;
+      // Trigger opening warm ambient pad chord gently
+      this.playDreamPadChord(DREAM_CHORDS[0], 7.5);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -101,15 +85,16 @@ export class AudioSystem {
     const len = sampleRate * seconds;
     const buffer = ctx.createBuffer(1, len, sampleRate);
     const data = buffer.getChannelData(0);
+    // Smooth pink-brown filtered noise so wind sounds silky & soothing, never harsh static!
     let b0 = 0;
     let b1 = 0;
     let b2 = 0;
     for (let i = 0; i < len; i++) {
       const white = Math.random() * 2 - 1;
-      b0 = 0.996 * b0 + white * 0.032;
-      b1 = 0.982 * b1 + white * 0.038;
-      b2 = 0.94 * b2 + white * 0.062;
-      data[i] = clamp((b0 + b1 + b2 + white * 0.14) * 0.44, -1, 1);
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.95 * b2 + white * 0.048;
+      data[i] = clamp((b0 + b1 + b2) * 0.42, -1, 1);
     }
     return buffer;
   }
@@ -117,276 +102,148 @@ export class AudioSystem {
   private setupGraph(): void {
     if (!this.ctx) return;
     const ctx = this.ctx;
-    this.noiseBuf = this.createNoiseBuffer(ctx, 4);
 
-    this.cockpitMuffleFilter = ctx.createBiquadFilter();
-    this.cockpitMuffleFilter.type = 'lowpass';
-    this.cockpitMuffleFilter.frequency.value = 12000;
-    this.cockpitMuffleFilter.connect(ctx.destination);
+    // 1. Gentle Light-Aircraft Engine & Propeller Hum
+    this.engineGain = ctx.createGain();
+    this.engineGain.gain.value = 0.0;
 
-    this.engineMasterGain = ctx.createGain();
-    this.engineMasterGain.gain.value = 0;
-    this.engineMasterGain.connect(this.cockpitMuffleFilter);
+    this.engineFilter = ctx.createBiquadFilter();
+    this.engineFilter.type = 'lowpass';
+    this.engineFilter.frequency.value = 210;
+    this.engineFilter.Q.value = 1.4;
 
-    // 1. N1/N2 Turbine Compressor Whine / Prop Harmonics
-    this.turbineGain = ctx.createGain();
-    this.turbineGain.gain.value = 0.25;
+    this.engineOsc1 = ctx.createOscillator();
+    this.engineOsc1.type = 'sawtooth';
+    this.engineOsc1.frequency.value = 58;
 
-    const turbFilter = ctx.createBiquadFilter();
-    turbFilter.type = 'bandpass';
-    turbFilter.frequency.value = 420;
-    turbFilter.Q.value = 2.4;
+    this.engineOsc2 = ctx.createOscillator();
+    this.engineOsc2.type = 'triangle';
+    this.engineOsc2.frequency.value = 116;
 
-    this.turbineOsc1 = ctx.createOscillator();
-    this.turbineOsc1.type = 'sawtooth';
-    this.turbineOsc1.frequency.value = 140;
+    const osc2SubGain = ctx.createGain();
+    osc2SubGain.gain.value = 0.45;
 
-    this.turbineOsc2 = ctx.createOscillator();
-    this.turbineOsc2.type = 'triangle';
-    this.turbineOsc2.frequency.value = 285;
+    this.engineOsc1.connect(this.engineFilter);
+    this.engineOsc2.connect(osc2SubGain);
+    osc2SubGain.connect(this.engineFilter);
+    this.engineFilter.connect(this.engineGain);
+    this.engineGain.connect(ctx.destination);
 
-    this.turbineOsc1.connect(turbFilter);
-    this.turbineOsc2.connect(turbFilter);
-    turbFilter.connect(this.turbineGain);
-    this.turbineGain.connect(this.engineMasterGain);
-    this.turbineOsc1.start();
-    this.turbineOsc2.start();
+    this.engineOsc1.start();
+    this.engineOsc2.start();
 
-    // 2. Jet Core Combustion Rush / Bypass Noise
-    const jetSrc = ctx.createBufferSource();
-    jetSrc.buffer = this.noiseBuf;
-    jetSrc.loop = true;
-
-    this.jetRoarFilter = ctx.createBiquadFilter();
-    this.jetRoarFilter.type = 'lowpass';
-    this.jetRoarFilter.frequency.value = 380;
-    this.jetRoarFilter.Q.value = 0.9;
-
-    this.jetRoarGain = ctx.createGain();
-    this.jetRoarGain.gain.value = 0.45;
-
-    jetSrc.connect(this.jetRoarFilter);
-    this.jetRoarFilter.connect(this.jetRoarGain);
-    this.jetRoarGain.connect(this.engineMasterGain);
-    jetSrc.start();
-
-    // 3. Afterburner Deep Plasma Thruster Roar
-    const abSrc = ctx.createBufferSource();
-    abSrc.buffer = this.noiseBuf;
-    abSrc.loop = true;
-
-    this.afterburnerFilter = ctx.createBiquadFilter();
-    this.afterburnerFilter.type = 'lowpass';
-    this.afterburnerFilter.frequency.value = 260;
-    this.afterburnerFilter.Q.value = 1.6;
-
-    this.afterburnerGain = ctx.createGain();
-    this.afterburnerGain.gain.value = 0.0;
-
-    abSrc.connect(this.afterburnerFilter);
-    this.afterburnerFilter.connect(this.afterburnerGain);
-    this.afterburnerGain.connect(this.engineMasterGain);
-    abSrc.start();
-
-    // 4. Aerodynamic Slipstream Wind
+    // 2. Soft Aerodynamic Wind & High-Altitude Breeze
+    const noiseBuf = this.createNoiseBuffer(ctx, 4);
     const windSrc = ctx.createBufferSource();
-    windSrc.buffer = this.noiseBuf;
+    windSrc.buffer = noiseBuf;
     windSrc.loop = true;
+
     this.windFilter = ctx.createBiquadFilter();
     this.windFilter.type = 'bandpass';
-    this.windFilter.frequency.value = 380;
-    this.windFilter.Q.value = 0.7;
+    this.windFilter.frequency.value = 340;
+    this.windFilter.Q.value = 0.65;
+
     this.windGain = ctx.createGain();
-    this.windGain.gain.value = 0;
+    this.windGain.gain.value = 0.0;
+
     windSrc.connect(this.windFilter);
     this.windFilter.connect(this.windGain);
-    this.windGain.connect(this.cockpitMuffleFilter);
+    this.windGain.connect(ctx.destination);
     windSrc.start();
 
-    // 4b. Rain patter loop (silent until weather drives it)
-    const rainSrc = ctx.createBufferSource();
-    rainSrc.buffer = this.noiseBuf;
-    rainSrc.loop = true;
-    const rainFilter = ctx.createBiquadFilter();
-    rainFilter.type = 'bandpass';
-    rainFilter.frequency.value = 1400;
-    rainFilter.Q.value = 0.45;
-    this.rainGain = ctx.createGain();
-    this.rainGain.gain.value = 0;
-    rainSrc.connect(rainFilter);
-    rainFilter.connect(this.rainGain);
-    this.rainGain.connect(this.cockpitMuffleFilter);
-    rainSrc.start();
+    // Subtle open-sky ambient air layer
+    const airSrc = ctx.createBufferSource();
+    airSrc.buffer = noiseBuf;
+    airSrc.loop = true;
+    const airFilter = ctx.createBiquadFilter();
+    airFilter.type = 'lowpass';
+    airFilter.frequency.value = 190;
+    this.ambientAirGain = ctx.createGain();
+    this.ambientAirGain.gain.value = 0.0;
 
-    // 5. Ground Wheel Tire Rolling Rumble
-    const tireSrc = ctx.createBufferSource();
-    tireSrc.buffer = this.noiseBuf;
-    tireSrc.loop = true;
-    const tireFilter = ctx.createBiquadFilter();
-    tireFilter.type = 'lowpass';
-    tireFilter.frequency.value = 115;
-    this.tireRollGain = ctx.createGain();
-    this.tireRollGain.gain.value = 0;
-    tireSrc.connect(tireFilter);
-    tireFilter.connect(this.tireRollGain);
-    this.tireRollGain.connect(ctx.destination);
-    tireSrc.start();
+    airSrc.connect(airFilter);
+    airFilter.connect(this.ambientAirGain);
+    this.ambientAirGain.connect(ctx.destination);
+    airSrc.start();
 
-    // 6. Ambient Flight Soundtrack Bus
+    // 3. Generative Ambient Music Master Bus
     this.musicMasterGain = ctx.createGain();
-    this.musicMasterGain.gain.value = 0;
+    this.musicMasterGain.gain.value = this.settings.musicMuted ? 0 : this.settings.musicVolume * 0.24;
     this.musicMasterGain.connect(ctx.destination);
   }
 
-  public setLockToneState(
-    state: 'NONE' | 'TRACKING' | 'LOCKED',
-    incomingThreat: boolean
-  ): void {
-    this.lockState = state;
-    this.incomingThreat = incomingThreat;
-  }
-
-  public playMissileLaunch(): void {
-    if (!this.ctx || !this.initialized || !this.settings.masterEnabled || !this.noiseBuf) return;
+  private playDreamPadChord(freqs: number[], durationSec: number): void {
+    if (!this.ctx || !this.initialized) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const vol = this.settings.combatVolume * (this.settings.masterVolume ?? 0.9);
 
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1400, now);
-    bp.frequency.exponentialRampToValueAtTime(420, now + 0.65);
-    bp.Q.value = 1.2;
+    for (const f of freqs) {
+      const osc = ctx.createOscillator();
+      const oscDetune = ctx.createOscillator();
+      osc.type = 'sine';
+      oscDetune.type = 'triangle';
+      osc.frequency.value = f;
+      oscDetune.frequency.value = f * 1.0025;
 
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.32 * vol, now + 0.03);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 620;
 
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(ctx.destination);
-    src.start(now);
-    src.stop(now + 0.75);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.11, now + durationSec * 0.34);
+      env.gain.linearRampToValueAtTime(0.08, now + durationSec * 0.68);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + durationSec + 1.4);
+
+      const triScale = ctx.createGain();
+      triScale.gain.value = 0.22;
+
+      osc.connect(filter);
+      oscDetune.connect(triScale);
+      triScale.connect(filter);
+      filter.connect(env);
+      env.connect(this.musicMasterGain);
+
+      osc.start(now);
+      oscDetune.start(now);
+      osc.stop(now + durationSec + 1.5);
+      oscDetune.stop(now + durationSec + 1.5);
+    }
   }
 
-  public playCannonShot(): void {
-    if (!this.ctx || !this.initialized || !this.settings.masterEnabled || !this.noiseBuf) return;
+  private playSoftCelestaNote(freq: number): void {
+    if (!this.ctx || !this.initialized) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const vol = this.settings.combatVolume * (this.settings.masterVolume ?? 0.9);
 
-    // Filtered noise burst (no oscillator tut): a short, deep thump.
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
-    src.playbackRate.value = 0.72;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(720, now);
-    lp.frequency.exponentialRampToValueAtTime(150, now + 0.09);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.2 * vol, now + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-    src.connect(lp);
-    lp.connect(g);
-    g.connect(ctx.destination);
-    src.start(now);
-    src.stop(now + 0.13);
-  }
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
 
-  public playFlarePop(): void {
-    if (!this.ctx || !this.initialized || !this.settings.masterEnabled || !this.noiseBuf) return;
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(900, now);
-    bp.frequency.exponentialRampToValueAtTime(380, now + 0.16);
-    bp.Q.value = 0.8;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.1 * this.settings.combatVolume, now + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(ctx.destination);
-    src.start(now);
-    src.stop(now + 0.22);
-  }
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.075, now + 0.045);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 3.6);
 
-  public playExplosion(distanceM: number): void {
-    if (!this.ctx || !this.initialized || !this.settings.masterEnabled || !this.noiseBuf) return;
-    const ctx = this.ctx;
-    // Speed-of-sound delay capped gently for responsive gameplay feel
-    const delay = clamp(distanceM / 1200, 0, 0.55);
-    const start = ctx.currentTime + delay;
-    const atten = clamp(1 - distanceM / 6800, 0.12, 1.0);
-    const vol = atten * this.settings.combatVolume * (this.settings.masterVolume ?? 0.9);
-
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(340 * atten + 90, start);
-    lp.frequency.exponentialRampToValueAtTime(55, start + 1.1);
-
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, start);
-    g.gain.linearRampToValueAtTime(0.46 * vol, start + 0.025);
-    g.gain.exponentialRampToValueAtTime(0.0001, start + 1.25);
-
-    src.connect(lp);
-    lp.connect(g);
-    g.connect(ctx.destination);
-    src.start(start);
-    src.stop(start + 1.3);
-  }
-
-  public playSonicBoom(): void {
-    this.playExplosion(120);
-  }
-
-  public playThunder(distanceM: number): void {
-    if (!this.ctx || !this.initialized || !this.settings.masterEnabled || !this.noiseBuf) return;
-    const ctx = this.ctx;
-    const delay = clamp(distanceM / 950, 0.15, 1.4);
-    const start = ctx.currentTime + delay;
-    const atten = clamp(1 - distanceM / 7500, 0.18, 0.9);
-
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 160;
-
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, start);
-    g.gain.linearRampToValueAtTime(0.38 * atten * this.settings.ambientVolume, start + 0.12);
-    g.gain.exponentialRampToValueAtTime(0.0001, start + 2.6);
-
-    src.connect(lp);
-    lp.connect(g);
-    g.connect(ctx.destination);
-    src.start(start);
-    src.stop(start + 2.7);
+    osc.connect(env);
+    env.connect(this.musicMasterGain);
+    osc.start(now);
+    osc.stop(now + 3.7);
   }
 
   public playTouchdownSound(intensity: number, isWater = false): void {
     if (!this.ctx || !this.initialized || !this.settings.masterEnabled) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
+
+    // Warm tire chirp/thump on asphalt or soft splash on water
     const osc = ctx.createOscillator();
     osc.type = isWater ? 'triangle' : 'sine';
-    osc.frequency.setValueAtTime(isWater ? 170 : 125, now);
+    osc.frequency.setValueAtTime(isWater ? 165 : 95, now);
     osc.frequency.exponentialRampToValueAtTime(isWater ? 58 : 38, now + 0.16);
 
     const g = ctx.createGain();
-    const peak = Math.min(0.26, 0.06 + intensity * 0.16) * this.settings.engineVolume;
+    const peak = Math.min(0.22, 0.06 + intensity * 0.14) * this.settings.engineVolume;
     g.gain.setValueAtTime(0.0001, now);
     g.gain.linearRampToValueAtTime(Math.max(0.01, peak), now + 0.012);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
@@ -397,197 +254,74 @@ export class AudioSystem {
     osc.stop(now + 0.2);
   }
 
-  /** Short mechanical clunk for gear / flap movement. */
-  public playServoClunk(): void {
+  public playUiChime(higher = false): void {
     if (!this.ctx || !this.initialized || !this.settings.masterEnabled) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const vol = (this.settings.cockpitAlertsVolume ?? 0.6) * 0.28;
-    // Low thud + brief metallic click
     const osc = ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(190, now);
-    osc.frequency.exponentialRampToValueAtTime(70, now + 0.09);
+    osc.frequency.setValueAtTime(higher ? 659.25 : 523.25, now);
+    osc.frequency.exponentialRampToValueAtTime(higher ? 880.0 : 659.25, now + 0.09);
+
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.22 * vol, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.055, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+
     osc.connect(g);
     g.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.12);
-
-    // No metallic click: only the soft low thud above.
+    osc.stop(now + 0.24);
   }
 
-  public playUiChime(_higher = false): void {
-    // v4.1: UI beeps removed at the user's request (unrealistic tut-tut SFX).
-    // Visual toasts/HUD banners carry the feedback instead.
-    void _higher;
-  }
-
-  private playAlertBeep(_freq1: number, _freq2: number, _durSec: number): void {
-    // v4.1: lock/RWR/GPWS beeps removed at the user's request. Warnings are
-    // shown as HUD banners (stall / pull-up / overspeed) instead of tut-tut tones.
-    void _freq1;
-    void _freq2;
-    void _durSec;
-  }
-
-  private playAmbientPad(freqs: number[], durationSec: number): void {
-    if (!this.ctx || !this.initialized) return;
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-    for (const f of freqs) {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = f;
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.0001, now);
-      env.gain.linearRampToValueAtTime(0.08, now + durationSec * 0.35);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + durationSec + 1.2);
-      osc.connect(env);
-      env.connect(this.musicMasterGain);
-      osc.start(now);
-      osc.stop(now + durationSec + 1.3);
-    }
-  }
-
-  public update(
-    dt: number,
-    telemetry: FlightTelemetry,
-    variant: AircraftVariantId,
-    cameraMode: CameraModeId,
-    paused: boolean,
-    inMenu: boolean,
-    rainIntensity = 0
-  ): void {
+  public update(dt: number, telemetry: FlightTelemetry, paused: boolean, inMenu: boolean): void {
     if (!this.ctx || !this.initialized) return;
     const now = this.ctx.currentTime;
-    const master = this.settings.masterVolume ?? 0.9;
 
     if (!this.settings.masterEnabled || paused) {
-      this.engineMasterGain.gain.setTargetAtTime(0, now, 0.08);
+      this.engineGain.gain.setTargetAtTime(0, now, 0.08);
       this.windGain.gain.setTargetAtTime(0, now, 0.08);
-      this.rainGain.gain.setTargetAtTime(0, now, 0.08);
-      this.tireRollGain.gain.setTargetAtTime(0, now, 0.08);
+      this.ambientAirGain.gain.setTargetAtTime(0, now, 0.08);
       this.musicMasterGain.gain.setTargetAtTime(0, now, 0.12);
       return;
     }
 
-    const spec = AIRCRAFT_SPECS[variant];
-    const menuAtten = inMenu ? 0.32 : 1.0;
+    const menuAtten = inMenu ? 0.38 : 1.0;
 
-    // Cockpit interior sound damping vs crisp exterior camera sound
-    const targetCutoff = cameraMode === 'cockpit' && !inMenu ? 1550 : 12000;
-    this.cockpitMuffleFilter.frequency.setTargetAtTime(targetCutoff, now, 0.08);
+    // 1. Update peaceful engine RPM pitch & warmth
+    const baseFreq = 46 + telemetry.rpmNormalized * 52;
+    this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.08);
+    this.engineOsc2.frequency.setTargetAtTime(baseFreq * 2.0, now, 0.08);
+    this.engineFilter.frequency.setTargetAtTime(150 + telemetry.rpmNormalized * 240, now, 0.1);
+    const targetEngGain = this.settings.engineVolume * (0.04 + telemetry.rpmNormalized * 0.095) * menuAtten;
+    this.engineGain.gain.setTargetAtTime(targetEngGain, now, 0.1);
 
-    // Sonic boom trigger
-    if (telemetry.sonicBoomJustTriggered && !inMenu) {
-      this.playSonicBoom();
-    }
+    // 2. Update silky aerodynamic wind + cloud-entry hush/shimmer
+    const speedNorm = clamp(telemetry.airspeedKts / 150, 0, 1.2);
+    const bankRush = clamp(Math.abs(telemetry.rollDeg) / 60, 0, 1) * 0.25;
+    const cloudSoften = 1.0 - telemetry.cloudDensity * 0.22;
+    this.windFilter.frequency.setTargetAtTime((240 + speedNorm * 420 + bankRush * 160) * cloudSoften, now, 0.12);
+    const targetWindGain = this.settings.ambientVolume * (0.03 + speedNorm * 0.14 + telemetry.cloudDensity * 0.05) * menuAtten;
+    this.windGain.gain.setTargetAtTime(targetWindGain, now, 0.12);
+    this.ambientAirGain.gain.setTargetAtTime(this.settings.ambientVolume * 0.055, now, 0.2);
 
-    // Afterburner ignition thump
-    if (telemetry.afterburnerActive && !this.prevAfterburner && !inMenu) {
-      this.playExplosion(950);
-    }
-    this.prevAfterburner = telemetry.afterburnerActive;
-
-    // 1. Aircraft-Specific Engine Synthesis (Jet Turbofan vs Propeller)
-    if (spec.isJet) {
-      const n1Freq = (spec.isFighter ? 165 : 135) + telemetry.rpmNormalized * 310;
-      this.turbineOsc1.frequency.setTargetAtTime(n1Freq, now, 0.07);
-      this.turbineOsc2.frequency.setTargetAtTime(n1Freq * 1.62, now, 0.07);
-      this.turbineGain.gain.setTargetAtTime(0.11 + telemetry.rpmNormalized * 0.14, now, 0.08);
-
-      this.jetRoarFilter.frequency.setTargetAtTime(
-        220 + telemetry.rpmNormalized * 620,
-        now,
-        0.08
-      );
-      this.jetRoarGain.gain.setTargetAtTime(0.32 + telemetry.rpmNormalized * 0.45, now, 0.08);
-      this.afterburnerGain.gain.setTargetAtTime(telemetry.afterburnerAmount * 0.95, now, 0.06);
-    } else {
-      const propFreq = 42 + telemetry.rpmNormalized * 64;
-      this.turbineOsc1.frequency.setTargetAtTime(propFreq, now, 0.08);
-      this.turbineOsc2.frequency.setTargetAtTime(propFreq * 2.0, now, 0.08);
-      this.turbineGain.gain.setTargetAtTime(0.34, now, 0.08);
-      this.jetRoarGain.gain.setTargetAtTime(0.14, now, 0.08);
-      this.afterburnerGain.gain.setTargetAtTime(0, now, 0.05);
-    }
-
-    const engTarget =
-      telemetry.engineFailed || telemetry.fuelPercent <= 0
-        ? 0
-        : this.settings.engineVolume *
-          master *
-          (0.08 + telemetry.rpmNormalized * 0.19 + telemetry.afterburnerAmount * 0.14) *
-          menuAtten;
-    this.engineMasterGain.gain.setTargetAtTime(engTarget, now, 0.08);
-
-    // 2. High-Speed Slipstream Wind & G-Load Buffet
-    const speedNorm = clamp(telemetry.airspeedKts / 550, 0, 1.4);
-    const gRush = clamp((Math.abs(telemetry.gForce) - 2) / 6, 0, 1) * 0.35;
-    this.windFilter.frequency.setTargetAtTime(
-      260 + speedNorm * 680 + gRush * 260,
-      now,
-      0.1
-    );
-    this.windGain.gain.setTargetAtTime(
-      this.settings.ambientVolume * master * (0.025 + speedNorm * 0.16 + gRush * 0.08) * menuAtten,
-      now,
-      0.1
-    );
-
-    // 2b. Rain patter, driven by the active weather preset
-    this.rainGain.gain.setTargetAtTime(
-      this.settings.ambientVolume * master * clamp(rainIntensity, 0, 1) * 0.14 * menuAtten,
-      now,
-      0.15
-    );
-
-    // 3. Ground Wheel Rolling Audio
-    const rollTarget = telemetry.onGround
-      ? telemetry.haptics.groundRollSpeedNorm * 0.18 * this.settings.engineVolume * master * menuAtten
-      : 0;
-    this.tireRollGain.gain.setTargetAtTime(rollTarget, now, 0.06);
-
-    // 4. Seeker Lock, RWR Threat & Cockpit GPWS Alerts
-    if (!inMenu) {
-      this.tonePulseTimer -= dt;
-      if (this.incomingThreat && this.tonePulseTimer <= 0) {
-        this.tonePulseTimer = 0.18;
-        this.playAlertBeep(1480, 1120, 0.13);
-      } else if (this.lockState === 'LOCKED' && this.tonePulseTimer <= 0) {
-        this.tonePulseTimer = 0.14;
-        this.playAlertBeep(1180, 1180, 0.11);
-      } else if (this.lockState === 'TRACKING' && this.tonePulseTimer <= 0) {
-        this.tonePulseTimer = 0.28;
-        this.playAlertBeep(540, 590, 0.09);
-      }
-
-      this.gpwsCooldown -= dt;
-      if ((telemetry.pullUpWarning || telemetry.stalling) && this.gpwsCooldown <= 0) {
-        this.gpwsCooldown = 0.65;
-        this.playAlertBeep(
-          telemetry.pullUpWarning ? 960 : 680,
-          telemetry.pullUpWarning ? 720 : 520,
-          0.22
-        );
-      }
-    }
-
-    // 5. Subtle Atmospheric Flight Pad Music
-    const musicTarget = this.settings.musicMuted
-      ? 0
-      : this.settings.musicVolume * master * 0.22;
+    // 3. Generative Ambient Music progression
+    const musicTarget = this.settings.musicMuted ? 0 : this.settings.musicVolume * 0.28;
     this.musicMasterGain.gain.setTargetAtTime(musicTarget, now, 0.25);
 
     if (!this.settings.musicMuted && this.settings.musicVolume > 0.01) {
       this.chordTimer += dt;
-      if (this.chordTimer >= 8.5) {
+      if (this.chordTimer >= 8.2) {
         this.chordTimer = 0;
-        this.chordIndex = (this.chordIndex + 1) % AMBIENT_CHORDS.length;
-        this.playAmbientPad(AMBIENT_CHORDS[this.chordIndex], 8.5);
+        this.chordIndex = (this.chordIndex + 1) % DREAM_CHORDS.length;
+        this.playDreamPadChord(DREAM_CHORDS[this.chordIndex], 8.2);
+      }
+
+      this.noteTimer -= dt;
+      if (this.noteTimer <= 0) {
+        this.noteTimer = 2.4 + Math.random() * 3.2;
+        const note = MELODY_NOTES[Math.floor(Math.random() * MELODY_NOTES.length)];
+        this.playSoftCelestaNote(note);
       }
     }
   }

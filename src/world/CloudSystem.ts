@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { AtmospherePreset, GameplayModeId, GraphicsConfig, WeatherConfig } from '../types';
-import { clamp, hash2, smoothstep } from '../utils/noise';
-import { ISLAND_AIRBASES } from './TerrainSystem';
+import { clamp, hash2, noise3D, smoothstep } from '../utils/noise';
 
 interface CloudClusterDef {
   baseX: number;
@@ -9,10 +8,12 @@ interface CloudClusterDef {
   baseZ: number;
   radius: number;
   height: number;
-  layer: 'low_stratus' | 'mid_cumulus' | 'high_altocumulus' | 'thunderhead';
+  kind: 'canyon_tower' | 'castle' | 'scattered' | 'blanket';
+  extraExplorationOnly: boolean;
 }
 
 interface PuffData {
+  clusterIndex: number;
   worldPos: THREE.Vector3;
   size: number;
   aspect: number;
@@ -23,7 +24,7 @@ interface PuffData {
   opacity: number;
 }
 
-const VOLUMETRIC_PUFF_VERT = /* glsl */ `
+const GHIBLI_PUFF_VERT = /* glsl */ `
 attribute vec3 aMacroBias;
 attribute vec4 aPuffMeta; // x: heightFraction, y: seed, z: rotation, w: opacity
 
@@ -37,8 +38,6 @@ varying vec3 vUpW;
 
 uniform float uTime;
 uniform vec2 uWindOffset;
-uniform vec3 uAnchorPos;
-uniform float uWrapSpan;
 uniform float uWeatherScale;
 
 void main() {
@@ -48,21 +47,18 @@ void main() {
 
   vec4 centerWorld = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
   centerWorld.xz += uWindOffset;
-
-  // Seamless infinite multi-island world wrapping around aircraft XZ (Y stays fixed in true world altitude!)
-  vec2 relXZ = centerWorld.xz - uAnchorPos.xz;
-  relXZ = mod(relXZ + uWrapSpan * 0.5, uWrapSpan) - uWrapSpan * 0.5;
-  centerWorld.xz = uAnchorPos.xz + relXZ;
-
   vWorldCenter = centerWorld.xyz;
 
+  // Extract puff width/height scale from instanceMatrix
   float sx = length(vec3(instanceMatrix[0][0], instanceMatrix[0][1], instanceMatrix[0][2])) * uWeatherScale;
   float sy = length(vec3(instanceMatrix[1][0], instanceMatrix[1][1], instanceMatrix[1][2])) * uWeatherScale;
 
+  // Camera right & up vectors in world space for seamless volumetric billboarding
   vRightW = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
   vUpW = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
 
-  float rot = aPuffMeta.z + sin(uTime * 0.06 + aPuffMeta.y * 6.28) * 0.05;
+  // Subtle organic breathing rotation
+  float rot = aPuffMeta.z + sin(uTime * 0.08 + aPuffMeta.y * 6.28) * 0.06;
   float c = cos(rot);
   float s = sin(rot);
   vec2 pRot = vec2(
@@ -77,7 +73,7 @@ void main() {
 }
 `;
 
-const VOLUMETRIC_PUFF_FRAG = /* glsl */ `
+const GHIBLI_PUFF_FRAG = /* glsl */ `
 precision highp float;
 
 varying vec2 vUv;
@@ -99,7 +95,6 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform float uDrawDist;
 uniform float uDensityMult;
-uniform float uLightningFlash;
 
 float hgPhase(float cosTheta, float g) {
   float g2 = g * g;
@@ -109,101 +104,163 @@ float hgPhase(float cosTheta, float g) {
 void main() {
   if (vViewDist > uDrawDist || vViewDist < 8.0) discard;
 
+  // Sample baked painterly cauliflower cumulus map:
+  // R = normal X (0..1), G = normal Y (0..1), B = sculpted billow thickness, A = crisp-yet-soft Ghibli alpha
   vec4 tex = texture2D(uPuffTex, vUv);
   float baseAlpha = tex.a;
   if (baseAlpha < 0.025) discard;
 
-  float nearFade = smoothstep(14.0, 120.0, vViewDist);
-  float farFade = 1.0 - smoothstep(uDrawDist * 0.70, uDrawDist, vViewDist);
+  // Smooth camera proximity fade when flying straight into a cloud puff (zero harsh clipping)
+  float nearFade = smoothstep(14.0, 105.0, vViewDist);
+  float farFade = 1.0 - smoothstep(uDrawDist * 0.72, uDrawDist, vViewDist);
   float alpha = clamp(baseAlpha * vPuffMeta.w * uDensityMult * nearFade * farFade, 0.0, 0.96);
   if (alpha < 0.015) discard;
 
+  // Reconstruct 3D world-space volumetric puff normal
   vec3 V = normalize(cameraPosition - vWorldCenter);
   vec2 nXY = tex.rg * 2.0 - 1.0;
   float nZ = sqrt(max(0.04, 1.0 - dot(nXY, nXY)));
   vec3 localNormalW = normalize(vRightW * nXY.x + vUpW * nXY.y + V * nZ);
-  vec3 macroN = normalize(mix(localNormalW, normalize(vMacroBias + vec3(0.0, 0.28, 0.0)), 0.44));
+
+  // Blend micro puff normal with macro cloud-tower silhouette normal for cohesive sculpted castles!
+  vec3 macroN = normalize(mix(localNormalW, normalize(vMacroBias + vec3(0.0, 0.28, 0.0)), 0.42));
 
   float sunDot = dot(macroN, uSunDir);
   float halfLambert = sunDot * 0.5 + 0.5;
-  float heightLit = smoothstep(0.0, 0.95, vPuffMeta.x);
+  float heightLit = smoothstep(0.0, 0.92, vPuffMeta.x);
   float thickness = tex.b;
 
-  // Beer-Powder volumetric optical scattering + internal self-shadowing
-  float beer = exp(-thickness * 1.15);
-  float powder = 1.0 - exp(-thickness * 2.6);
-  float scatter = mix(beer * powder * 2.1, 1.0, heightLit * 0.65);
-
-  float lightEnergy = clamp(
-    halfLambert * 0.60 + heightLit * 0.36 + (scatter - 0.45) * 0.25,
+  // Sculpted Ghibli painterly shading: luminous warm sunlit crowns, soft periwinkle mid-folds, rich cerulean base
+  float rawEnergy = clamp(
+    halfLambert * 0.58 + heightLit * 0.34 + (thickness - 0.45) * 0.28 + (vUv.y - 0.35) * 0.14,
     0.0,
-    1.18
+    1.15
   );
 
-  vec3 col = mix(uCloudShadow, uCloudMid, smoothstep(0.05, 0.50, lightEnergy));
-  col = mix(col, uCloudBright, smoothstep(0.42, 0.88, lightEnergy));
+  // Gentle Ghibli painterly tonal steps blended smoothly with photoreal volumetric falloff
+  float ghibliTone =
+    smoothstep(0.18, 0.34, rawEnergy) * 0.44 +
+    smoothstep(0.52, 0.70, rawEnergy) * 0.56;
+  float lightEnergy = mix(rawEnergy, ghibliTone, 0.44);
 
-  // Forward Mie silver-lining rim around sunlit cloud edges
+  vec3 col = mix(uCloudShadow, uCloudMid, smoothstep(0.05, 0.48, lightEnergy));
+  col = mix(col, uCloudBright, smoothstep(0.42, 0.86, lightEnergy));
+
+  // Luminous silver-lining & Mie forward scattering along soft translucent edges
   float viewSunCos = dot(-V, uSunDir);
-  float phase = clamp(hgPhase(viewSunCos, 0.64), 0.0, 2.2);
+  float phase = clamp(hgPhase(viewSunCos, 0.62), 0.0, 2.0);
   float edgeTranslucent = (1.0 - thickness) * smoothstep(0.05, 0.65, baseAlpha);
-  col += uCloudRim * edgeTranslucent * (0.15 + phase * 0.38) * (0.38 + 0.62 * heightLit);
+  col += uCloudRim * edgeTranslucent * (0.16 + phase * 0.34) * (0.4 + 0.6 * heightLit);
 
-  // Thunderstorm internal cloud-to-cloud lightning glow!
-  col += vec3(0.68, 0.82, 1.0) * uLightningFlash * (0.35 + (1.0 - thickness) * 0.55);
+  // Soft sky bounce in underside crevices so shadows feel airy, never muddy
+  col += uSkyHorizon * (1.0 - lightEnergy) * 0.07;
 
-  col += uSkyHorizon * (1.0 - lightEnergy) * 0.06;
-
-  float fogFactor = 1.0 - exp(-pow(vViewDist * uFogDensity * 0.72, 2.0));
-  col = mix(col, mix(uFogColor, uSkyHorizon, 0.5), clamp(fogFactor, 0.0, 0.86));
+  // Clean atmospheric perspective matching horizon & terrain
+  float fogFactor = 1.0 - exp(-pow(vViewDist * uFogDensity * 0.8, 2.0));
+  col = mix(col, mix(uFogColor, uSkyHorizon, 0.5), clamp(fogFactor, 0.0, 0.84));
 
   gl_FragColor = vec4(col, alpha);
 }
 `;
 
-/**
- * Layered camera-facing billboard clouds with per-puff normal-mapped shading
- * and a Beer–Powder-style scattering approximation — a volumetric-STYLE look,
- * not a raymarched volume. (The only truly raymarched cloud layer is the
- * horizon deck in the SkyAtmosphere shader.) Three altitude decks
- * (low stratus, mid cumulus/thunderheads, high altocumulus) drift with the
- * same wind vector the flight physics uses, and getCloudDensityAt() lets the
- * game white out the cockpit when flying inside a thick cluster.
- */
+const VAPOR_WISP_VERT = /* glsl */ `
+attribute float aRotation;
+attribute float aOpacity;
+
+varying vec2 vUv;
+varying float vAlpha;
+varying float vDist;
+
+uniform float uTime;
+uniform vec2 uWindOffset;
+uniform float uMistBoost;
+
+void main() {
+  vUv = uv;
+  vec4 centerWorld = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  centerWorld.xz += uWindOffset * 1.15;
+
+  float sx = length(vec3(instanceMatrix[0][0], instanceMatrix[0][1], instanceMatrix[0][2]));
+  float sy = length(vec3(instanceMatrix[1][0], instanceMatrix[1][1], instanceMatrix[1][2]));
+
+  vec4 mvCenter = viewMatrix * centerWorld;
+  vDist = -mvCenter.z;
+
+  float rot = aRotation + uTime * 0.01;
+  float c = cos(rot);
+  float s = sin(rot);
+  vec2 rotated = vec2(
+    position.x * c - position.y * s,
+    position.x * s + position.y * c
+  );
+
+  mvCenter.xy += rotated * vec2(sx, sy);
+
+  float nearFade = smoothstep(10.0, 110.0, vDist);
+  float farFade = 1.0 - smoothstep(3400.0, 6800.0, vDist);
+  vAlpha = aOpacity * uMistBoost * nearFade * farFade;
+
+  gl_Position = projectionMatrix * mvCenter;
+}
+`;
+
+const VAPOR_WISP_FRAG = /* glsl */ `
+precision mediump float;
+
+varying vec2 vUv;
+varying float vAlpha;
+varying float vDist;
+
+uniform vec3 uCloudBright;
+uniform vec3 uCloudMid;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+
+void main() {
+  if (vAlpha <= 0.004) discard;
+  vec2 c = vUv * 2.0 - 1.0;
+  float r = 1.0 - dot(c, c);
+  if (r <= 0.0) discard;
+
+  float alpha = pow(r, 2.0) * vAlpha;
+  vec3 col = mix(uCloudMid, uCloudBright, 0.72 + 0.28 * vUv.y);
+  float fog = 1.0 - exp(-pow(vDist * uFogDensity * 0.75, 2.0));
+  col = mix(col, uFogColor, clamp(fog, 0.0, 0.85));
+
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
 export class CloudSystem {
   public readonly group = new THREE.Group();
 
   private clusters: CloudClusterDef[] = [];
   private puffs: PuffData[] = [];
   private puffMesh: THREE.InstancedMesh | null = null;
+  private vaporMesh: THREE.InstancedMesh | null = null;
   private localMistGroup = new THREE.Group();
   private localMistSprites: THREE.Sprite[] = [];
   private localMistMat: THREE.SpriteMaterial;
 
   private puffTexture: THREE.DataTexture;
   private puffMaterial: THREE.ShaderMaterial;
+  private vaporMaterial: THREE.ShaderMaterial;
 
-  // Base wind drift, in m/s. Deliberately identical to the physics wind vector
-  // in main.ts (5.5, -2.4) so clouds, wind and turbulence all blow the same
-  // way; applyWeather() scales it by the active weather preset's windStrength.
-  private baseWindVelocity = new THREE.Vector2(5.5, -2.4);
+  private baseWindVelocity = new THREE.Vector2(5.2, -2.2);
   private windStrength = 1.0;
   private windOffset = new THREE.Vector2(0, 0);
-  private readonly wrapSpan = 28000;
+  private worldWrapSpan = 16000;
 
   private currentQuality: GraphicsConfig;
+  private currentMode: GameplayModeId = 'free_flight';
 
-  constructor(
-    scene: THREE.Scene,
-    quality: GraphicsConfig,
-    prebakedPuffTex?: THREE.DataTexture | null
-  ) {
+  constructor(scene: THREE.Scene, quality: GraphicsConfig) {
     this.currentQuality = quality;
-    this.puffTexture = prebakedPuffTex || this.generateFallbackPuffTexture(128);
+    this.puffTexture = this.generateGhibliCumulusPuffTexture(256);
 
     this.puffMaterial = new THREE.ShaderMaterial({
-      vertexShader: VOLUMETRIC_PUFF_VERT,
-      fragmentShader: VOLUMETRIC_PUFF_FRAG,
+      vertexShader: GHIBLI_PUFF_VERT,
+      fragmentShader: GHIBLI_PUFF_FRAG,
       transparent: true,
       depthWrite: false,
       blending: THREE.NormalBlending,
@@ -211,20 +268,34 @@ export class CloudSystem {
         uPuffTex: { value: this.puffTexture },
         uTime: { value: 0 },
         uWindOffset: { value: this.windOffset },
-        uAnchorPos: { value: new THREE.Vector3() },
-        uWrapSpan: { value: this.wrapSpan },
         uWeatherScale: { value: 1.0 },
         uDensityMult: { value: 1.0 },
-        uLightningFlash: { value: 0.0 },
         uSunDir: { value: new THREE.Vector3(0.4, 0.7, -0.5) },
         uCloudBright: { value: new THREE.Color('#ffffff') },
-        uCloudMid: { value: new THREE.Color('#d8e7f8') },
-        uCloudShadow: { value: new THREE.Color('#537cb3') },
-        uCloudRim: { value: new THREE.Color('#ffffff') },
-        uSkyHorizon: { value: new THREE.Color('#8ec8f6') },
-        uFogColor: { value: new THREE.Color('#97ccf5') },
-        uFogDensity: { value: 0.000028 },
+        uCloudMid: { value: new THREE.Color('#dce9f7') },
+        uCloudShadow: { value: new THREE.Color('#5a7ba8') },
+        uCloudRim: { value: new THREE.Color('#fffef7') },
+        uSkyHorizon: { value: new THREE.Color('#7cb4e8') },
+        uFogColor: { value: new THREE.Color('#86b9e8') },
+        uFogDensity: { value: 0.00005 },
         uDrawDist: { value: quality.drawDistance },
+      },
+    });
+
+    this.vaporMaterial = new THREE.ShaderMaterial({
+      vertexShader: VAPOR_WISP_VERT,
+      fragmentShader: VAPOR_WISP_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uWindOffset: { value: this.windOffset },
+        uMistBoost: { value: 1.0 },
+        uCloudBright: { value: new THREE.Color('#ffffff') },
+        uCloudMid: { value: new THREE.Color('#dce9f7') },
+        uFogColor: { value: new THREE.Color('#86b9e8') },
+        uFogDensity: { value: 0.00005 },
       },
     });
 
@@ -236,7 +307,7 @@ export class CloudSystem {
       depthWrite: false,
     });
 
-    this.generateMultiLayerClusters();
+    this.generateMacroClusterLayout();
     this.rebuildMeshes();
     this.buildLocalFlyThroughMist();
 
@@ -244,22 +315,95 @@ export class CloudSystem {
     scene.add(this.group);
   }
 
-  private generateFallbackPuffTexture(size: number): THREE.DataTexture {
+  /**
+   * Procedurally bakes a crisp, painterly Studio Ghibli multi-lobe cauliflower cumulus puff atlas:
+   * R,G = sculpted 3D surface normal XY; B = volumetric optical thickness; A = fluffy feathered silhouette!
+   */
+  private generateGhibliCumulusPuffTexture(size: number): THREE.DataTexture {
     const data = new Uint8Array(size * size * 4);
+    const heightField = new Float32Array(size * size);
+
+    // 7 organic sub-lobes forming a classic sunlit Ghibli cumulus cauliflower silhouette
+    const subLobes: Array<{ x: number; y: number; r: number; w: number }> = [
+      { x: 0.0, y: 0.06, r: 0.56, w: 1.0 },     // Central crown
+      { x: -0.34, y: -0.06, r: 0.42, w: 0.88 }, // Left billow
+      { x: 0.36, y: -0.04, r: 0.44, w: 0.9 },   // Right billow
+      { x: -0.18, y: 0.3, r: 0.36, w: 0.84 },   // Upper-left turret
+      { x: 0.2, y: 0.28, r: 0.34, w: 0.82 },    // Upper-right turret
+      { x: -0.22, y: -0.28, r: 0.36, w: 0.72 }, // Flat condensation base left
+      { x: 0.22, y: -0.28, r: 0.36, w: 0.72 },  // Flat condensation base right
+    ];
+
     for (let y = 0; y < size; y++) {
       const ny = (y / (size - 1)) * 2 - 1;
       for (let x = 0; x < size; x++) {
         const nx = (x / (size - 1)) * 2 - 1;
-        const r = Math.hypot(nx, ny);
-        const h = Math.max(0, 1 - r);
-        const idx = (y * size + x) * 4;
-        data[idx] = Math.round((-nx * 0.4 + 0.5) * 255);
-        data[idx + 1] = Math.round((-ny * 0.4 + 0.5) * 255);
-        data[idx + 2] = Math.round(h * 255);
-        data[idx + 3] = Math.round(smoothstep(0.02, 0.45, h) * 255);
+
+        let maxLobe = 0;
+        let accumLobe = 0;
+        for (const l of subLobes) {
+          const dx = nx - l.x;
+          const dy = ny - l.y;
+          const d = Math.hypot(dx, dy) / l.r;
+          if (d < 1.0) {
+            const h = Math.sqrt(1.0 - d * d) * l.w;
+            if (h > maxLobe) maxLobe = h;
+            accumLobe += h * h;
+          }
+        }
+
+        // Smooth union of lobes + crisp organic cumulus billow modulation
+        const smoothH = Math.min(1.0, maxLobe * 0.72 + Math.sqrt(accumLobe) * 0.32);
+        const billowNoise =
+          noise3D(nx * 2.8 + 4.1, ny * 2.8 + 1.7, 2.3) * 0.55 +
+          noise3D(nx * 6.2 - 3.3, ny * 6.2 + 5.1, 7.1) * 0.3 +
+          noise3D(nx * 12.5 + 8.0, ny * 12.5 - 2.4, 1.2) * 0.15;
+
+        // Slightly flatten underside like real cumulus condensation level
+        const baseFlatten = ny < -0.25 ? clamp(1.0 - (-0.25 - ny) * 1.45, 0.0, 1.0) : 1.0;
+        const radialGuard = smoothstep(0.98, 0.74, Math.hypot(nx, ny));
+        const sculpted = clamp((smoothH + (billowNoise - 0.44) * 0.26) * baseFlatten * radialGuard, 0, 1);
+        heightField[y * size + x] = sculpted;
       }
     }
+
+    // Compute smooth surface normals from heightField via central differences
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const idx = y * size + x;
+        const h = heightField[idx];
+        const xm = Math.max(0, x - 2);
+        const xp = Math.min(size - 1, x + 2);
+        const ym = Math.max(0, y - 2);
+        const yp = Math.min(size - 1, y + 2);
+
+        const dhdx = (heightField[y * size + xp] - heightField[y * size + xm]) * 3.4;
+        const dhdy = (heightField[yp * size + x] - heightField[ym * size + x]) * 3.4;
+
+        // Blend local gradient with gentle overall puff sphere normal
+        const nx = (x / (size - 1)) * 2 - 1;
+        const ny = (y / (size - 1)) * 2 - 1;
+        let gx = -dhdx + nx * 0.52;
+        let gy = -dhdy + ny * 0.52;
+        const gz = 1.0;
+        const invLen = 1.0 / Math.hypot(gx, gy, gz);
+        gx *= invLen;
+        gy *= invLen;
+
+        // Crisp yet feathery painterly alpha edge
+        const alpha = smoothstep(0.08, 0.42, h);
+
+        data[idx * 4 + 0] = Math.round(clamp(gx * 0.5 + 0.5, 0, 1) * 255);
+        data[idx * 4 + 1] = Math.round(clamp(gy * 0.5 + 0.5, 0, 1) * 255);
+        data[idx * 4 + 2] = Math.round(clamp(h, 0, 1) * 255);
+        data[idx * 4 + 3] = Math.round(clamp(alpha, 0, 1) * 255);
+      }
+    }
+
     const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
     tex.needsUpdate = true;
     return tex;
   }
@@ -269,145 +413,221 @@ export class CloudSystem {
     canvas.width = 128;
     canvas.height = 128;
     const ctx = canvas.getContext('2d')!;
-    const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    g.addColorStop(0, 'rgba(255,255,255,0.65)');
-    g.addColorStop(0.5, 'rgba(240,248,255,0.25)');
-    g.addColorStop(1, 'rgba(240,248,255,0.0)');
-    ctx.fillStyle = g;
+    const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    grad.addColorStop(0.0, 'rgba(255,255,255,0.62)');
+    grad.addColorStop(0.45, 'rgba(245,250,255,0.26)');
+    grad.addColorStop(1.0, 'rgba(240,248,255,0.0)');
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 128, 128);
-    return new THREE.CanvasTexture(canvas);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
   }
 
-  /**
-   * Builds 3 distinct 3D world-altitude cloud decks (Low Stratus/Marine 450-950m,
-   * Mid Towering Cumulus/Cumulonimbus 1350-3100m, High Altocumulus 3900-5600m)
-   * so climbing through altitudes feels monumentally three-dimensional!
-   */
-  private generateMultiLayerClusters(): void {
+  private generateMacroClusterLayout(): void {
     this.clusters = [];
-    const maxClusters = 140;
 
-    for (let i = 0; i < maxClusters; i++) {
-      const s = i * 17.3 + 5.1;
-      const rx = (hash2(s, 1.3) - 0.5) * this.wrapSpan;
-      const rz = (hash2(s, 2.7) - 0.5) * this.wrapSpan;
+    // 1. GRAND GHIBLI CUMULUS CANYON WALLS flanking the sunlit emerald valley
+    const canyonSteps = 14;
+    for (let i = 0; i < canyonSteps; i++) {
+      const z = 520 - i * 480 + (hash2(i, 11) - 0.5) * 140;
 
-      // Keep approach corridors immediately over runway centers clear below 450m
-      let nearRunway = false;
-      for (let a = 0; a < ISLAND_AIRBASES.length; a++) {
-        const ab = ISLAND_AIRBASES[a];
-        if (Math.hypot(rx - ab.runwayCenter.x, rz - ab.runwayCenter.z) < 1200) {
-          nearRunway = true;
-          break;
-        }
-      }
+      const leftDist = 520 + hash2(i, 21) * 320;
+      const leftTowerH = 880 + hash2(i, 31) * 920 + (i % 3 === 1 ? 360 : 0);
+      this.clusters.push({
+        baseX: -leftDist,
+        baseY: 360 + hash2(i, 41) * 110,
+        baseZ: z,
+        radius: 260 + hash2(i, 51) * 150,
+        height: leftTowerH,
+        kind: 'canyon_tower',
+        extraExplorationOnly: false,
+      });
 
-      const tierRoll = hash2(s, 4.9);
-      if (tierRoll < 0.28 && !nearRunway) {
-        // Layer 1: Low Marine & Valley Cumulus / Stratus (460m .. 940m)
+      const rightDist = 510 + hash2(i, 61) * 320;
+      const rightTowerH = 860 + hash2(i, 71) * 880 + (i % 2 === 0 ? 380 : 0);
+      this.clusters.push({
+        baseX: rightDist,
+        baseY: 350 + hash2(i, 81) * 115,
+        baseZ: z - 110,
+        radius: 265 + hash2(i, 91) * 155,
+        height: rightTowerH,
+        kind: 'canyon_tower',
+        extraExplorationOnly: false,
+      });
+
+      if (i % 2 === 0) {
+        const side = i % 4 === 0 ? -1 : 1;
         this.clusters.push({
-          baseX: rx,
-          baseY: 460 + hash2(s, 6.1) * 480,
-          baseZ: rz,
-          radius: 420 + hash2(s, 7.4) * 440,
-          height: 220 + hash2(s, 8.2) * 240,
-          layer: 'low_stratus',
-        });
-      } else if (tierRoll < 0.72) {
-        // Layer 2: Mid-Altitude Towering Cumulus Congestus & Cloud Canyons (1380m .. 2850m)
-        const isTower = hash2(s, 9.8) > 0.62;
-        this.clusters.push({
-          baseX: rx,
-          baseY: 1380 + hash2(s, 10.5) * 950,
-          baseZ: rz,
-          radius: isTower ? 680 + hash2(s, 11.2) * 580 : 520 + hash2(s, 11.2) * 420,
-          height: isTower ? 1150 + hash2(s, 12.6) * 850 : 520 + hash2(s, 12.6) * 460,
-          layer: isTower ? 'thunderhead' : 'mid_cumulus',
-        });
-      } else {
-        // Layer 3: High-Altitude Altocumulus Cloud Sea (3850m .. 5650m)
-        this.clusters.push({
-          baseX: rx,
-          baseY: 3850 + hash2(s, 13.9) * 1800,
-          baseZ: rz,
-          radius: 760 + hash2(s, 15.1) * 680,
-          height: 260 + hash2(s, 16.4) * 260,
-          layer: 'high_altocumulus',
+          baseX: side * (290 + hash2(i, 101) * 140),
+          baseY: 290 + hash2(i, 111) * 85,
+          baseZ: z - 180,
+          radius: 150 + hash2(i, 121) * 70,
+          height: 220 + hash2(i, 131) * 140,
+          kind: 'scattered',
+          extraExplorationOnly: false,
         });
       }
     }
+
+    // 2. MONUMENTAL DISTANT CUMULONIMBUS CASTLES around the sea & mountain ring
+    for (let i = 0; i < 38; i++) {
+      const angle = (i / 38) * Math.PI * 2 + hash2(i, 201) * 0.14;
+      const ringDist = 2400 + hash2(i, 211) * 6800;
+      const x = Math.sin(angle) * ringDist;
+      const z = -1500 + Math.cos(angle) * ringDist;
+      if (Math.abs(x) < 680 && z > 650 && z < 3400) continue;
+
+      this.clusters.push({
+        baseX: x,
+        baseY: 440 + hash2(i, 221) * 260,
+        baseZ: z,
+        radius: 360 + hash2(i, 231) * 260,
+        height: 1050 + hash2(i, 241) * 1250,
+        kind: 'castle',
+        extraExplorationOnly: i > 26,
+      });
+    }
+
+    // 3. SCATTERED FAIR-WEATHER CUMULUS & SEA-BREEZE CLOUD DECKS
+    for (let i = 0; i < 40; i++) {
+      const x = (hash2(i, 301) - 0.5) * 15500;
+      const z = (hash2(i, 311) - 0.58) * 15500;
+      if (Math.abs(x) < 420 && z > -5500 && z < 3400) continue;
+
+      const isBlanket = i % 3 === 0;
+      this.clusters.push({
+        baseX: x,
+        baseY: isBlanket ? 540 + hash2(i, 321) * 200 : 620 + hash2(i, 331) * 460,
+        baseZ: z,
+        radius: isBlanket ? 420 + hash2(i, 341) * 230 : 210 + hash2(i, 351) * 140,
+        height: isBlanket ? 240 + hash2(i, 361) * 140 : 360 + hash2(i, 371) * 320,
+        kind: isBlanket ? 'blanket' : 'scattered',
+        extraExplorationOnly: i > 28,
+      });
+    }
+
+    // 4. EXTRA CLOUD CATHEDRAL ARCHES FOR CLOUD EXPLORATION MODE
+    for (let i = 0; i < 16; i++) {
+      const z = -300 - i * 400;
+      const x = Math.sin(i * 0.7) * 340;
+      this.clusters.push({
+        baseX: x,
+        baseY: 740 + (i % 3) * 180,
+        baseZ: z,
+        radius: 240 + hash2(i, 401) * 120,
+        height: 820 + hash2(i, 411) * 620,
+        kind: 'castle',
+        extraExplorationOnly: true,
+      });
+    }
   }
 
-  private rebuildMeshes(): void {
+  public rebuildMeshes(): void {
     if (this.puffMesh) {
-      this.puffMesh.geometry.dispose();
       this.group.remove(this.puffMesh);
+      this.puffMesh.geometry.dispose();
       this.puffMesh = null;
     }
+    if (this.vaporMesh) {
+      this.group.remove(this.vaporMesh);
+      this.vaporMesh.geometry.dispose();
+      this.vaporMesh = null;
+    }
 
-    this.puffs = [];
-    const activeCount = Math.min(this.clusters.length, this.currentQuality.cloudClusterCount);
-    const lobesPer = this.currentQuality.cloudLobesPerCluster;
+    const activeClusters = this.clusters.filter(
+      (c) => !c.extraExplorationOnly || this.currentMode === 'cloud_exploration'
+    );
+    const maxClusters = Math.min(activeClusters.length, this.currentQuality.cloudClusterCount);
+    const lobesPerCluster = this.currentQuality.cloudLobesPerCluster;
 
-    for (let cIdx = 0; cIdx < activeCount; cIdx++) {
-      const c = this.clusters[cIdx];
-      const count = c.layer === 'thunderhead' ? Math.round(lobesPer * 1.25) : lobesPer;
+    const puffs: PuffData[] = [];
 
-      for (let l = 0; l < count; l++) {
-        const seed = cIdx * 131 + l * 19.7;
-        const hFrac = l === 0 ? 0.55 : Math.pow(hash2(seed, 1.1), 0.82);
-        const taper =
-          c.layer === 'high_altocumulus'
-            ? 1.0 - hFrac * 0.25
-            : c.layer === 'thunderhead'
-              ? hFrac > 0.78
-                ? 1.25 // Classic cumulonimbus anvil top!
-                : 1.0 - hFrac * 0.35
-              : 1.0 - hFrac * 0.48;
+    for (let ci = 0; ci < maxClusters; ci++) {
+      const c = activeClusters[ci];
+      const count =
+        c.kind === 'canyon_tower' || c.kind === 'castle'
+          ? lobesPerCluster
+          : Math.max(6, Math.floor(lobesPerCluster * 0.62));
 
-        const angle = hash2(seed, 2.3) * Math.PI * 2;
-        const radial = Math.sqrt(hash2(seed, 3.7)) * c.radius * taper * 0.72;
-        const ox = Math.cos(angle) * radial;
-        const oz = Math.sin(angle) * radial;
-        const oy = hFrac * c.height;
+      for (let li = 0; li < count; li++) {
+        const frac = count > 1 ? li / (count - 1) : 0.5;
+        const r1 = hash2(ci * 37 + li, 501);
+        const r2 = hash2(ci * 37 + li, 502);
+        const r3 = hash2(ci * 37 + li, 503);
 
-        const basePuffSize =
-          (c.radius * 0.62 + hash2(seed, 5.1) * c.radius * 0.45) *
-          (c.layer === 'high_altocumulus' ? 1.15 : 0.95);
-        const aspect = c.layer === 'high_altocumulus' || c.layer === 'low_stratus' ? 0.58 : 0.86;
+        let ox = 0;
+        let oy = 0;
+        let oz = 0;
+        let puffSize = 200;
+        let aspect = 1.15;
 
-        const bias = new THREE.Vector3(ox, oy - c.height * 0.25, oz);
-        if (bias.lengthSq() < 1) bias.set(0, 1, 0);
-        bias.normalize();
+        if (c.kind === 'canyon_tower' || c.kind === 'castle') {
+          const hCurve = Math.pow(frac, 0.86);
+          oy = hCurve * c.height;
+          const radialSpread = c.radius * (1.02 - hCurve * 0.54);
+          const ang = r1 * Math.PI * 2 + frac * 4.4;
+          const rad = radialSpread * (0.2 + 0.78 * Math.sqrt(r2));
+          ox = Math.cos(ang) * rad;
+          oz = Math.sin(ang) * rad;
+          puffSize = c.radius * (1.28 - hCurve * 0.42) * (0.85 + 0.35 * r3);
+          aspect = 1.18 - hCurve * 0.16;
+        } else if (c.kind === 'blanket') {
+          const ang = r1 * Math.PI * 2;
+          const rad = c.radius * Math.sqrt(r2);
+          ox = Math.cos(ang) * rad;
+          oz = Math.sin(ang) * rad;
+          oy = (r3 - 0.35) * c.height;
+          puffSize = c.radius * (0.9 + 0.42 * r1);
+          aspect = 1.48;
+        } else {
+          const ang = r1 * Math.PI * 2;
+          const rad = c.radius * 0.72 * Math.sqrt(r2);
+          ox = Math.cos(ang) * rad;
+          oz = Math.sin(ang) * rad;
+          oy = frac * c.height * 0.85;
+          puffSize = c.radius * (1.15 - frac * 0.25) * (0.85 + 0.3 * r3);
+          aspect = 1.25;
+        }
 
-        this.puffs.push({
+        const macroBias = new THREE.Vector3(ox, oy - c.height * 0.34, oz);
+        if (macroBias.lengthSq() < 0.001) macroBias.set(0, 1, 0);
+        macroBias.normalize();
+
+        puffs.push({
+          clusterIndex: ci,
           worldPos: new THREE.Vector3(c.baseX + ox, c.baseY + oy, c.baseZ + oz),
-          size: basePuffSize,
+          size: puffSize,
           aspect,
-          macroNormalBias: bias,
-          heightFraction: hFrac,
-          seed: hash2(seed, 8.9),
-          rotation: (hash2(seed, 9.4) - 0.5) * 1.1,
-          opacity: c.layer === 'high_altocumulus' ? 0.84 : 0.97,
+          macroNormalBias: macroBias,
+          heightFraction: clamp(oy / Math.max(c.height, 1), 0, 1),
+          seed: r1 * 10 + r2,
+          rotation: (r3 - 0.5) * 0.65,
+          opacity: 0.78 + 0.2 * (1.0 - Math.abs(frac - 0.5)),
         });
       }
     }
 
-    const total = this.puffs.length;
-    const geo = new THREE.PlaneGeometry(1, 1);
-    const macroBiasArr = new Float32Array(total * 3);
-    const metaArr = new Float32Array(total * 4);
+    // Sort lower puffs first so bright sunlit crowns layer cleanly on top
+    puffs.sort((a, b) => a.worldPos.y - b.worldPos.y);
+    this.puffs = puffs;
 
-    this.puffMesh = new THREE.InstancedMesh(geo, this.puffMaterial, total);
-    this.puffMesh.frustumCulled = false;
+    const planeGeo = new THREE.PlaneGeometry(1, 1);
+    const instMesh = new THREE.InstancedMesh(planeGeo, this.puffMaterial, puffs.length);
+    instMesh.frustumCulled = false;
+    instMesh.renderOrder = 8;
 
+    const macroBiasArr = new Float32Array(puffs.length * 3);
+    const metaArr = new Float32Array(puffs.length * 4);
     const dummy = new THREE.Object3D();
-    for (let i = 0; i < total; i++) {
-      const p = this.puffs[i];
+
+    for (let i = 0; i < puffs.length; i++) {
+      const p = puffs[i];
       dummy.position.copy(p.worldPos);
-      dummy.scale.set(p.size, p.size * p.aspect, 1);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(p.size * p.aspect, p.size, 1);
       dummy.updateMatrix();
-      this.puffMesh.setMatrixAt(i, dummy.matrix);
+      instMesh.setMatrixAt(i, dummy.matrix);
 
       macroBiasArr[i * 3 + 0] = p.macroNormalBias.x;
       macroBiasArr[i * 3 + 1] = p.macroNormalBias.y;
@@ -419,35 +639,102 @@ export class CloudSystem {
       metaArr[i * 4 + 3] = p.opacity;
     }
 
-    geo.setAttribute('aMacroBias', new THREE.InstancedBufferAttribute(macroBiasArr, 3));
-    geo.setAttribute('aPuffMeta', new THREE.InstancedBufferAttribute(metaArr, 4));
-    this.puffMesh.instanceMatrix.needsUpdate = true;
-    this.group.add(this.puffMesh);
+    planeGeo.setAttribute('aMacroBias', new THREE.InstancedBufferAttribute(macroBiasArr, 3));
+    planeGeo.setAttribute('aPuffMeta', new THREE.InstancedBufferAttribute(metaArr, 4));
+    instMesh.instanceMatrix.needsUpdate = true;
+
+    this.puffMesh = instMesh;
+    this.group.add(instMesh);
+
+    // Gossamer valley mist wisps
+    const wispCount = this.currentQuality.mistParticles * 2;
+    const wispGeo = new THREE.PlaneGeometry(1, 1);
+    const vaporInst = new THREE.InstancedMesh(wispGeo, this.vaporMaterial, wispCount);
+    vaporInst.frustumCulled = false;
+    vaporInst.renderOrder = 14;
+
+    const rotArr = new Float32Array(wispCount);
+    const opArr = new Float32Array(wispCount);
+
+    for (let i = 0; i < wispCount; i++) {
+      const r1 = hash2(i, 701);
+      const r2 = hash2(i, 702);
+      const r3 = hash2(i, 703);
+
+      let wx: number;
+      let wy: number;
+      let wz: number;
+      let wScale: number;
+      let opacity: number;
+
+      if (i < wispCount * 0.5) {
+        wx = (r1 - 0.5) * 1050;
+        wy = 340 + r2 * 520;
+        wz = 350 - (i / (wispCount * 0.5)) * 6200 + (r3 - 0.5) * 260;
+        wScale = 230 + r3 * 290;
+        opacity = 0.14 + r2 * 0.12;
+      } else {
+        wx = (r1 - 0.5) * 7800;
+        wy = 85 + r2 * 140;
+        wz = (r3 - 0.55) * 9000;
+        wScale = 440 + r1 * 480;
+        opacity = 0.12 + r3 * 0.12;
+      }
+
+      dummy.position.set(wx, wy, wz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(wScale * 1.45, wScale * 0.78, 1);
+      dummy.updateMatrix();
+      vaporInst.setMatrixAt(i, dummy.matrix);
+
+      rotArr[i] = r1 * Math.PI * 2;
+      opArr[i] = opacity;
+    }
+
+    wispGeo.setAttribute('aRotation', new THREE.InstancedBufferAttribute(rotArr, 1));
+    wispGeo.setAttribute('aOpacity', new THREE.InstancedBufferAttribute(opArr, 1));
+    vaporInst.instanceMatrix.needsUpdate = true;
+
+    this.vaporMesh = vaporInst;
+    this.group.add(vaporInst);
   }
 
   private buildLocalFlyThroughMist(): void {
     for (let i = 0; i < 16; i++) {
       const sp = new THREE.Sprite(this.localMistMat);
-      sp.scale.setScalar(48 + (i % 4) * 18);
-      this.localMistSprites.push(sp);
+      const ang = (i / 16) * Math.PI * 2;
+      const dist = 16 + (i % 3) * 14;
+      sp.position.set(
+        Math.cos(ang) * dist,
+        ((i % 5) - 2) * 5.2,
+        Math.sin(ang) * dist - 12
+      );
+      const s = 26 + (i % 4) * 10;
+      sp.scale.set(s * 1.3, s, 1);
+      sp.renderOrder = 30;
       this.localMistGroup.add(sp);
+      this.localMistSprites.push(sp);
     }
   }
 
-  public setGameplayMode(_mode: GameplayModeId): void {
-    // Multi-layer volumetric decks remain active across all modes
+  public setGameplayMode(mode: GameplayModeId): void {
+    if (this.currentMode !== mode) {
+      this.currentMode = mode;
+      this.rebuildMeshes();
+    }
   }
 
   public applyWeather(weather: WeatherConfig): void {
     this.windStrength = weather.windStrength;
-    this.puffMaterial.uniforms.uDensityMult.value = clamp(weather.cloudDensityMult * 1.12, 0.4, 1.62);
-    this.puffMaterial.uniforms.uWeatherScale.value =
-      0.88 + clamp(weather.cloudDensityMult, 0.4, 1.5) * 0.22;
+    this.puffMaterial.uniforms.uDensityMult.value = clamp(weather.cloudDensityMult, 0.45, 1.35);
+    this.puffMaterial.uniforms.uWeatherScale.value = 0.88 + weather.cloudDensityMult * 0.16;
+    this.vaporMaterial.uniforms.uMistBoost.value =
+      weather.id === 'misty_valley' ? 2.1 : weather.id === 'clear' ? 0.35 : 1.0;
   }
 
-  public applyPreset(preset: AtmospherePreset, sunDirection: THREE.Vector3): void {
+  public applyPreset(preset: AtmospherePreset, sunDir: THREE.Vector3): void {
     const u = this.puffMaterial.uniforms;
-    u.uSunDir.value.copy(sunDirection);
+    u.uSunDir.value.copy(sunDir);
     u.uCloudBright.value.copy(preset.cloudBrightColor);
     u.uCloudMid.value.copy(preset.cloudMidColor);
     u.uCloudShadow.value.copy(preset.cloudShadowColor);
@@ -455,79 +742,89 @@ export class CloudSystem {
     u.uSkyHorizon.value.copy(preset.skyHorizon);
     u.uFogColor.value.copy(preset.fogColor);
     u.uFogDensity.value = preset.fogDensity;
+
+    const vu = this.vaporMaterial.uniforms;
+    vu.uCloudBright.value.copy(preset.cloudBrightColor);
+    vu.uCloudMid.value.copy(preset.cloudMidColor);
+    vu.uFogColor.value.copy(preset.fogColor);
+    vu.uFogDensity.value = preset.fogDensity;
+
     this.localMistMat.color.copy(preset.cloudBrightColor);
   }
 
   public applyGraphicsQuality(quality: GraphicsConfig): void {
-    const changed =
-      this.currentQuality.cloudClusterCount !== quality.cloudClusterCount ||
-      this.currentQuality.cloudLobesPerCluster !== quality.cloudLobesPerCluster;
+    const needsRebuild =
+      quality.cloudClusterCount !== this.currentQuality.cloudClusterCount ||
+      quality.cloudLobesPerCluster !== this.currentQuality.cloudLobesPerCluster ||
+      quality.id !== this.currentQuality.id;
     this.currentQuality = quality;
     this.puffMaterial.uniforms.uDrawDist.value = quality.drawDistance;
-    if (changed) {
+    if (needsRebuild) {
       this.rebuildMeshes();
     }
   }
 
-  /**
-   * Returns volumetric cloud density [0..1] at exact 3D world position (accounting for wind & wrap!)
-   */
-  public getCloudDensityAt(pos: THREE.Vector3): number {
-    const activeCount = Math.min(this.clusters.length, this.currentQuality.cloudClusterCount);
-    const halfWrap = this.wrapSpan * 0.5;
+  public getCloudDensityAt(worldPos: THREE.Vector3): number {
     let maxD = 0;
+    const px = worldPos.x - this.windOffset.x;
+    const py = worldPos.y;
+    const pz = worldPos.z - this.windOffset.y;
 
-    for (let i = 0; i < activeCount; i++) {
+    const limit = Math.min(this.clusters.length, this.currentQuality.cloudClusterCount);
+    for (let i = 0; i < limit; i++) {
       const c = this.clusters[i];
-      if (pos.y < c.baseY - 90 || pos.y > c.baseY + c.height + 120) continue;
+      if (c.extraExplorationOnly && this.currentMode !== 'cloud_exploration') continue;
 
-      let dx = ((c.baseX + this.windOffset.x - pos.x + halfWrap) % this.wrapSpan + this.wrapSpan) % this.wrapSpan - halfWrap;
-      let dz = ((c.baseZ + this.windOffset.y - pos.z + halfWrap) % this.wrapSpan + this.wrapSpan) % this.wrapSpan - halfWrap;
+      const minY = c.baseY - c.radius * 0.5;
+      const maxY = c.baseY + c.height + c.radius * 0.5;
+      if (py < minY || py > maxY) continue;
 
-      const horizR = c.radius * 0.78;
-      if (Math.abs(dx) > horizR || Math.abs(dz) > horizR) continue;
-      const dHoriz = Math.hypot(dx, dz) / horizR;
-      if (dHoriz >= 1.0) continue;
+      const dx = px - c.baseX;
+      const dz = pz - c.baseZ;
+      const horizR = c.radius * 1.15;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > horizR * horizR) continue;
 
-      const midY = c.baseY + c.height * 0.5;
-      const dVert = Math.abs(pos.y - midY) / (c.height * 0.58);
-      if (dVert >= 1.0) continue;
+      const hFrac = clamp((py - c.baseY) / Math.max(c.height, 1), 0, 1);
+      const effectiveR = c.radius * (c.kind === 'blanket' ? 1.1 : 1.08 - hFrac * 0.42);
+      const horizDist = Math.sqrt(d2);
+      if (horizDist > effectiveR) continue;
 
-      const d = (1 - dHoriz * dHoriz) * (1 - dVert * dVert);
+      const radialFactor = 1.0 - horizDist / effectiveR;
+      const vertFactor = smoothstep(minY, minY + 95, py) * smoothstep(maxY, maxY - 120, py);
+      const n = 0.65 + 0.35 * noise3D(px * 0.008, py * 0.008, pz * 0.008);
+      const d = clamp(radialFactor * vertFactor * n * 1.5, 0, 1);
       if (d > maxD) maxD = d;
+      if (maxD > 0.92) break;
     }
 
-    return clamp(maxD * this.puffMaterial.uniforms.uDensityMult.value, 0, 1);
+    return maxD;
   }
 
-  public update(
-    dt: number,
-    elapsed: number,
-    focusPos: THREE.Vector3,
-    cloudDensity: number,
-    lightningFlash = 0
-  ): void {
+  public update(dt: number, elapsed: number, aircraftPos: THREE.Vector3, cloudDensity: number): void {
     this.windOffset.x += this.baseWindVelocity.x * this.windStrength * dt;
     this.windOffset.y += this.baseWindVelocity.y * this.windStrength * dt;
+    if (this.windOffset.length() > this.worldWrapSpan) {
+      this.windOffset.multiplyScalar(0.01);
+    }
 
     this.puffMaterial.uniforms.uTime.value = elapsed;
-    this.puffMaterial.uniforms.uAnchorPos.value.copy(focusPos);
-    this.puffMaterial.uniforms.uLightningFlash.value = lightningFlash;
+    this.vaporMaterial.uniforms.uTime.value = elapsed;
 
-    // Local canopy mist envelope when flying inside thick 3D cloud volumes
-    this.localMistMat.opacity = clamp(cloudDensity * 0.44, 0, 0.42);
-    this.localMistGroup.visible = cloudDensity > 0.03;
+    this.localMistGroup.position.copy(aircraftPos);
+    const targetOpacity = clamp(cloudDensity * 0.42, 0, 0.42);
+    this.localMistMat.opacity += (targetOpacity - this.localMistMat.opacity) * Math.min(1, dt * 4.0);
+    this.localMistGroup.visible = this.localMistMat.opacity > 0.01;
+
     if (this.localMistGroup.visible) {
       for (let i = 0; i < this.localMistSprites.length; i++) {
-        const angle = (i / this.localMistSprites.length) * Math.PI * 2 + elapsed * 0.15;
-        const r = 24 + (i % 3) * 16;
-        const yOff = ((i % 5) - 2) * 9;
-        this.localMistSprites[i].position.set(
-          focusPos.x + Math.cos(angle) * r,
-          focusPos.y + yOff,
-          focusPos.z + Math.sin(angle) * r
-        );
+        const sp = this.localMistSprites[i];
+        sp.material.rotation = elapsed * 0.14 + i;
       }
     }
+  }
+
+  public getPuffCount(): number {
+    return this.puffs.length;
   }
 }

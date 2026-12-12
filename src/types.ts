@@ -11,13 +11,9 @@ export type AtmospherePresetId =
 export type WeatherPresetId =
   | 'clear'
   | 'ghibli_cumulus'
-  | 'overcast'
   | 'misty_valley'
   | 'rain_shower'
-  | 'thunderstorm'
-  | 'golden_breeze'
-  | 'arctic_squall'
-  | 'desert_thermal';
+  | 'golden_breeze';
 
 export interface WeatherConfig {
   id: WeatherPresetId;
@@ -28,120 +24,40 @@ export interface WeatherConfig {
   cloudDarken: number;
   fogMultiplier: number;
   rainIntensity: number;
-  snowIntensity?: number;
-  lightningFrequency?: number;
   petalIntensity: number;
   windStrength: number;
-  windDirectionDeg?: number;
   turbulenceBoost: number;
   sunDim: number;
 }
 
-export type IslandId = 'vgcb' | 'rjfj' | 'enlk' | 'lgsr' | 'oysq' | 'phli' | 'cvn78';
+export type GraphicsPresetId = 'low' | 'medium' | 'high' | 'ultra';
 
-export type BiomeId =
-  | 'tropical_bengal'
-  | 'volcanic_fuji'
-  | 'arctic_fjord'
-  | 'mediterranean'
-  | 'arid_redrock'
-  | 'pacific_emerald'
-  | 'open_ocean';
-
-export interface IslandAirbase {
-  id: IslandId;
-  icao: string;
-  name: string;
-  regionLabel: string;
-  country: string;
-  realCoordsLabel: string;
-  baseLat?: number;
-  baseLon?: number;
-  biome: BiomeId;
-  regionalWeather: WeatherPresetId;
-  centerX: number;
-  centerZ: number;
-  islandRadius: number;
-  demIndex: number;
-  runwayCenter: THREE.Vector3;
-  runwayHeadingDeg: number;
-  runwayLength: number;
-  runwayWidth: number;
-  elevation: number;
-  isCarrier?: boolean;
-}
-
-export type GraphicsPresetId = 'auto' | 'ultra_low' | 'low' | 'medium' | 'high' | 'ultra';
-export type ResolvedGraphicsPresetId = 'ultra_low' | 'low' | 'medium' | 'high' | 'ultra';
-export type FpsLimitOption = 0 | 30 | 45 | 60 | 90 | 120; // 0 = unlocked
-
-export type FlightModeId = 'arcade' | 'assisted' | 'realistic';
+export type FlightModeId = 'relaxed' | 'simulation';
 
 export type GameplayModeId =
   | 'free_flight'
-  | 'missions'
-  | 'combat_patrol'
   | 'scenic_journey'
-  | 'landing_challenge';
+  | 'cloud_exploration'
+  | 'landing_challenge'
+  | 'missions';
 
-export type CameraModeId =
-  | 'chase'
-  | 'cockpit'
-  | 'wing'
-  | 'flyby'
-  | 'tower'
-  | 'cinematic'
-  | 'freelook';
+export type CameraModeId = 'chase' | 'cockpit' | 'cinematic' | 'freelook';
 
-export type HudModeId = 'tactical' | 'standard' | 'minimal' | 'immersive';
+export type HudModeId = 'minimal' | 'immersive';
 
-export type AircraftCategory = 'fighter' | 'commercial' | 'prop';
-
-export type AircraftVariantId =
-  | 'raptor'
-  | 'viper'
-  | 'felon'
-  | 'airliner'
-  | 'bizjet'
-  | 'cloudrunner'
-  | 'skyhawk';
-
-export type LiveryId = 'standard' | 'bengal' | 'stealth' | 'arctic';
-
-export interface AutopilotState {
-  enabled: boolean;
-  altitudeHold: boolean;
-  targetAltitudeM: number;
-  headingHold: boolean;
-  targetHeadingDeg: number;
-  navToWaypoint: boolean;
-  speedHold: boolean;
-  targetSpeedKts: number;
-}
+export type AircraftVariantId = 'cloudrunner' | 'skyhawk' | 'albatross';
 
 export interface AircraftSpec {
   id: AircraftVariantId;
-  category: AircraftCategory;
   name: string;
-  roleTag: string;
   subtitle: string;
   description: string;
-  isFighter: boolean;
-  isJet: boolean;
-  hasAfterburner: boolean;
-  engineCount: 1 | 2;
-  missileCapacity: number;
-  hasCannon: boolean;
-  fuelCapacityKg: number;
-  fuelBurnRateKgPerSec: number;
   cruiseSpeedKts: number;
   maxSpeedKts: number;
-  afterburnerMaxKts: number;
   stallSpeedKts: number;
   rollRate: number;
   pitchRate: number;
   yawRate: number;
-  maxG: number;
   liftFactor: number;
   wingSpan: number;
   /** Real-metric aerodynamic/propulsion data (SI units). */
@@ -150,14 +66,11 @@ export interface AircraftSpec {
   enginePowerW: number;
   propEfficiency: number;
   maxStaticThrustN: number;
-  afterburnerThrustN: number;
   cd0: number;
   oswaldEfficiency: number;
   cl0: number;
   clAlphaPerRad: number;
   clMax: number;
-  primaryColor: string;
-  secondaryColor: string;
   accentColor: string;
 }
 
@@ -191,18 +104,16 @@ export interface AtmospherePreset {
 }
 
 export interface GraphicsConfig {
-  id: ResolvedGraphicsPresetId;
+  id: GraphicsPresetId;
   label: string;
   maxDpr: number;
   adaptiveResolution: boolean;
-  hdrBloom: boolean;
-  msaaSamples: number;
   shadowsEnabled: boolean;
   shadowMapSize: number;
   cloudClusterCount: number;
   cloudLobesPerCluster: number;
   skyRaymarchSteps: number;
-  islandMeshSegments: number;
+  terrainSegments: number;
   drawDistance: number;
   treeCount: number;
   buildingCount: number;
@@ -212,12 +123,8 @@ export interface GraphicsConfig {
 export interface FlightAssistOptions {
   flightMode: FlightModeId;
   altitudeAssist: boolean;
-  autoTrim: boolean;
-  coordinatedTurnAssist: boolean;
   collisionDamage: boolean;
   stallSimulation: boolean;
-  regionalWeatherAuto: boolean;
-  cameraShakeScale: number;
 }
 
 export interface ControllerMapping {
@@ -226,10 +133,6 @@ export interface ControllerMapping {
   yawAxis: number;
   throttleUpBtn: number;
   throttleDownBtn: number;
-  fireMissileBtn: number;
-  fireCannonBtn: number;
-  flareBtn: number;
-  afterburnerBtn: number;
   cameraBtn: number;
   weatherBtn: number;
   timeBtn: number;
@@ -244,13 +147,7 @@ export interface ControllerMapping {
 export interface ControllerSettings {
   deadzone: number;
   sensitivity: number;
-  pitchSensitivity?: number;
-  rollSensitivity?: number;
-  yawSensitivity?: number;
   invertPitch: boolean;
-  invertRoll?: boolean;
-  gyroEnabled?: boolean;
-  touchLayoutScale?: number;
   vibrationEnabled: boolean;
   axisCenterOffsets: [number, number, number, number];
   mapping: ControllerMapping;
@@ -258,10 +155,7 @@ export interface ControllerSettings {
 
 export interface AudioSettings {
   masterEnabled: boolean;
-  masterVolume?: number;
   engineVolume: number;
-  combatVolume: number;
-  cockpitAlertsVolume?: number;
   ambientVolume: number;
   musicVolume: number;
   musicMuted: boolean;
@@ -284,38 +178,25 @@ export interface ControlInputs {
   yaw: number;
   throttleDelta: number;
   throttleDirect: number | null;
-  afterburner: boolean;
   airbrake: boolean;
-  fireMissile: boolean;
-  fireCannon: boolean;
-  deployFlare: boolean;
-  barrelRollDir: number;
-  cycleFlaps?: boolean;
-  toggleParkingBrake?: boolean;
-  toggleAutopilot?: boolean;
-  trimDelta?: number;
-  toggleDiagnostics?: boolean;
   toggleGear: boolean;
   switchCamera: boolean;
   cycleWeather: boolean;
   cycleTime: boolean;
   cycleAircraft: boolean;
   toggleZoom: boolean;
-  toggleMap: boolean;
   resetAircraft: boolean;
   togglePause: boolean;
   lookDeltaX: number;
   lookDeltaY: number;
-  activeSource: 'keyboard' | 'gamepad' | 'touch' | 'gyro';
+  activeSource: 'keyboard' | 'gamepad' | 'touch';
   menuNav: MenuNavActions;
 }
 
 export interface HapticFeedbackEvents {
-  touchdownIntensity: number;
-  scrapeIntensity: number;
-  groundRollSpeedNorm: number;
-  weaponFirePulse: number;
-  explosionPulse: number;
+  touchdownIntensity: number; // >0 on exact frame wheels touch runway/road/ground
+  scrapeIntensity: number;    // >0 when skimming water, grazing terrain, or hard impact
+  groundRollSpeedNorm: number;// 0..1 continuous tire roll rumble on ground
 }
 
 export interface FlightTelemetry {
@@ -323,13 +204,9 @@ export interface FlightTelemetry {
   quaternion: THREE.Quaternion;
   velocity: THREE.Vector3;
   forward: THREE.Vector3;
-  right: THREE.Vector3;
   up: THREE.Vector3;
   airspeedMs: number;
   airspeedKts: number;
-  trueAirspeedKts: number;
-  groundSpeedKts: number;
-  mach: number;
   altitudeM: number;
   altitudeFt: number;
   aglM: number;
@@ -337,118 +214,23 @@ export interface FlightTelemetry {
   headingDeg: number;
   pitchDeg: number;
   rollDeg: number;
-  aoaDeg: number;
-  sideslipDeg: number;
-  climbAngleDeg: number;
-  flightPathDir: THREE.Vector3;
-  latitudeDeg: number;
-  longitudeDeg: number;
   throttle: number;
-  afterburnerActive: boolean;
-  afterburnerAmount: number;
   rpmNormalized: number;
-  fuelPercent: number;
-  engineFailed: boolean;
   gearDown: boolean;
   gearDeployAnim: number;
-  gearDamaged: boolean;
-  flapStage: 0 | 1 | 2; // 0 = UP, 1 = 15 deg, 2 = 35 deg
-  flapAnim: number;
-  parkingBrake: boolean;
-  elevatorTrim: number; // -1..1
-  autopilot: AutopilotState;
   airbrakeActive: boolean;
   airbrakeAnim: number;
   onGround: boolean;
-  surfaceType: 'air' | 'runway' | 'carrier' | 'highway' | 'terrain' | 'water';
+  surfaceType: 'air' | 'runway' | 'highway' | 'terrain' | 'water';
   stalling: boolean;
-  overspeed: boolean;
-  pullUpWarning: boolean;
   crashed: boolean;
-  hullIntegrity: number;
   cloudDensity: number;
   waterSkimIntensity: number;
-  tireSmokeIntensity: number;
   gForce: number;
   aileronInput: number;
   elevatorInput: number;
   rudderInput: number;
-  gearCompression: number;
-  nearestAirbaseId: IslandId;
-  nearestAirbaseIcao: string;
-  nearestAirbaseName: string;
-  nearestAirbaseDistM: number;
-  activeBiome: BiomeId;
-  sonicBoomJustTriggered: boolean;
-  /** Diagnostic force magnitudes (N) */
-  liftForceN: number;
-  dragForceN: number;
-  thrustForceN: number;
+  /** v3: gear suspension compression in metres, 0..0.25 */
+  gearCompression?: number;
   haptics: HapticFeedbackEvents;
-}
-
-export type CombatTargetKind = 'fighter' | 'drone' | 'sam' | 'radar' | 'warship';
-
-export interface CombatTargetContact {
-  id: number;
-  callsign: string;
-  kind: CombatTargetKind;
-  isFriendly?: boolean;
-  position: THREE.Vector3;
-  velocity: THREE.Vector3;
-  hp: number;
-  maxHp: number;
-  alive: boolean;
-  distanceM: number;
-  inForwardCone: boolean;
-  isLocked: boolean;
-  isTracking: boolean;
-}
-
-export interface CombatHudSnapshot {
-  missilesRemaining: number;
-  missilesMax: number;
-  missileReloadProgress: number;
-  flaresRemaining: number;
-  cannonHeat: number;
-  cannonFiring: boolean;
-  lockState: 'NONE' | 'TRACKING' | 'LOCKED';
-  lockProgress: number;
-  lockedTargetId: number | null;
-  lockedCallsign: string;
-  lockedDistanceM: number;
-  incomingMissileWarning: boolean;
-  incomingMissileDistM: number;
-  killsTotal: number;
-  missionKills: number;
-  lastKillCallsign: string | null;
-  lastKillTimer: number;
-  contacts: CombatTargetContact[];
-}
-
-export interface PilotProfileStats {
-  totalFlightSeconds: number;
-  totalDistanceKm: number;
-  successfulLandings: number;
-  airportsVisited: IslandId[];
-  missionsCompleted: string[];
-  bestMissionScores: Record<string, number>;
-  maxAltitudeFt: number;
-  maxSpeedKts: number;
-  totalAerialTargetsDestroyed: number;
-  achievements: string[];
-}
-
-export interface DiagnosticsSnapshot {
-  fps: number;
-  low1PctFps: number;
-  frameTimeMs: number;
-  physicsTimeMs: number;
-  drawCalls: number;
-  triangles: number;
-  activeIslandChunks: number;
-  backendLabel: string;
-  qualityLabel: string;
-  dpr: number;
-  jsHeapMb: number | null;
 }
