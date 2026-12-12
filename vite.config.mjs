@@ -27,10 +27,6 @@ export default defineConfig({
   base: '/',
   esbuild: isAndroidStorage ? false : undefined,
   plugins: isAndroidStorage ? [androidTsPlugin()] : [],
-  worker: {
-    format: 'es',
-    plugins: () => (isAndroidStorage ? [androidTsPlugin()] : []),
-  },
   build: {
     outDir: 'dist',
     target: 'es2020',

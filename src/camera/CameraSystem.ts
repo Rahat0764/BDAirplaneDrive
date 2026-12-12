@@ -1,60 +1,46 @@
 import * as THREE from 'three';
-import { AIRCRAFT_SPECS, AircraftModel } from '../aircraft/AircraftModel';
+import { AircraftModel } from '../aircraft/AircraftModel';
 import { CameraModeId, ControlInputs, FlightTelemetry } from '../types';
-import { clamp, noise2D } from '../utils/noise';
-import { ISLAND_AIRBASES } from '../world/TerrainSystem';
+import { clamp } from '../utils/noise';
 
-export const CAMERA_ORDER: CameraModeId[] = [
-  'chase',
-  'cockpit',
-  'wing',
-  'flyby',
-  'tower',
-  'cinematic',
-  'freelook',
-];
+const CAMERA_ORDER: CameraModeId[] = ['chase', 'cinematic', 'cockpit', 'freelook'];
 
 export const CAMERA_LABELS: Record<CameraModeId, string> = {
-  chase: 'Chase',
-  cockpit: 'Cockpit',
-  wing: 'Wing',
-  flyby: 'Flyby',
-  tower: 'Tower',
-  cinematic: 'Cinematic',
-  freelook: 'Free Orbit',
+  chase: 'Chase View',
+  cockpit: 'Cockpit View',
+  cinematic: 'Cinematic Director',
+  freelook: '360 Free-Look',
 };
 
 const ZOOM_TIERS: Array<{ label: string; mult: number }> = [
-  { label: 'Close', mult: 0.62 },
-  { label: 'Balanced', mult: 0.84 },
-  { label: 'Wide', mult: 1.14 },
+  { label: 'Close', mult: 0.92 },
+  { label: 'Balanced', mult: 1.12 },
+  { label: 'Wide', mult: 1.42 },
 ];
 
 export class CameraSystem {
   public readonly camera: THREE.PerspectiveCamera;
   private mode: CameraModeId = 'chase';
-  private zoomTierIndex = 0;
-  private hangarShowcaseActive = false;
+  private zoomTierIndex = 0; // Default Close for crisp, heroic framing in landscape!
 
-  private smoothedPos = new THREE.Vector3(0, 430, 1305);
-  private smoothedTarget = new THREE.Vector3(0, 420, 1240);
+  private smoothedPos = new THREE.Vector3(0, 545, 495);
+  private smoothedTarget = new THREE.Vector3(0, 540, 440);
   private smoothedUp = new THREE.Vector3(0, 1, 0);
-  private currentFov = 52;
   private initialized = false;
 
-  private orbitYaw = 0.55;
+  // Free-look & Cockpit look offsets
+  private orbitYaw = 0.42;
   private orbitPitch = 0.22;
-  private orbitDistance = 13.5;
+  private orbitDistance = 16.5;
   private cockpitYaw = 0;
-  private cockpitPitch = -0.02;
+  private cockpitPitch = -0.03;
 
-  private flybyAnchor = new THREE.Vector3();
-  private flybyTimer = 0;
-
+  // Cinematic auto-director state
   private directorTimer = 0;
   private directorShotIndex = 0;
+
+  // Opening menu gentle showcase orbit
   private menuShowcaseAngle = 0;
-  private shakeClock = 0;
 
   private readonly desiredPos = new THREE.Vector3();
   private readonly desiredTarget = new THREE.Vector3();
@@ -62,9 +48,8 @@ export class CameraSystem {
   private readonly rightVec = new THREE.Vector3();
 
   constructor(aspect: number) {
-    const initialFov = aspect > 1.35 ? 52 : 58;
-    this.currentFov = initialFov;
-    this.camera = new THREE.PerspectiveCamera(initialFov, aspect, 0.25, 58000);
+    const initialFov = aspect > 1.35 ? 49 : 56;
+    this.camera = new THREE.PerspectiveCamera(initialFov, aspect, 0.3, 36000);
   }
 
   private isLandscape(): boolean {
@@ -72,30 +57,41 @@ export class CameraSystem {
   }
 
   private getLandscapeScale(): number {
+    // Pull camera significantly closer in wide landscape aspect ratios (e.g. 16:9, 20:9 mobile)
+    // so the aircraft stays large, crisp, and detailed instead of tiny and distant!
     const a = this.camera.aspect;
     if (a <= 1.2) return 1.0;
     const t = clamp((a - 1.2) / 0.95, 0, 1);
-    return THREE.MathUtils.lerp(1.0, 0.72, t);
+    return THREE.MathUtils.lerp(1.0, 0.66, t);
+  }
+
+  private updateFovForMode(): void {
+    const land = this.isLandscape();
+    if (this.mode === 'cockpit') {
+      this.camera.fov = land ? 62 : 66;
+    } else if (this.mode === 'cinematic') {
+      this.camera.fov = land ? 54 : 60;
+    } else if (this.mode === 'freelook') {
+      this.camera.fov = land ? 50 : 56;
+    } else {
+      this.camera.fov = land ? 49 : 55;
+    }
+    this.camera.updateProjectionMatrix();
   }
 
   public getMode(): CameraModeId {
     return this.mode;
   }
 
-  public setHangarShowcase(active: boolean): void {
-    this.hangarShowcaseActive = active;
-  }
-
   public setMode(mode: CameraModeId): void {
     this.mode = mode;
     if (mode === 'cockpit') {
       this.cockpitYaw = 0;
-      this.cockpitPitch = -0.02;
+      this.cockpitPitch = -0.03;
     } else if (mode === 'cinematic') {
       this.directorTimer = 0;
-    } else if (mode === 'flyby') {
-      this.flybyTimer = 0;
     }
+    this.updateFovForMode();
   }
 
   public cycleMode(): CameraModeId {
@@ -111,23 +107,23 @@ export class CameraSystem {
   }
 
   public adjustOrbitZoom(delta: number): void {
-    this.orbitDistance = clamp(this.orbitDistance + delta, 6.5, 34);
+    this.orbitDistance = clamp(this.orbitDistance + delta, 10, 34);
   }
 
   public snapToAircraft(telemetry: FlightTelemetry): void {
     this.initialized = false;
-    const backDist = 13.2 * this.getLandscapeScale() * ZOOM_TIERS[this.zoomTierIndex].mult;
+    const backDist = 17.5 * this.getLandscapeScale() * ZOOM_TIERS[this.zoomTierIndex].mult;
     this.smoothedPos
       .copy(telemetry.position)
       .addScaledVector(telemetry.forward, -backDist)
-      .add(new THREE.Vector3(0, 3.0 * this.getLandscapeScale(), 0));
-    this.smoothedTarget.copy(telemetry.position).addScaledVector(telemetry.forward, 22);
+      .add(new THREE.Vector3(0, 4.2 * this.getLandscapeScale(), 0));
+    this.smoothedTarget.copy(telemetry.position).addScaledVector(telemetry.forward, 18);
     this.smoothedUp.set(0, 1, 0);
   }
 
   public resize(aspect: number): void {
     this.camera.aspect = aspect;
-    this.camera.updateProjectionMatrix();
+    this.updateFovForMode();
   }
 
   public update(
@@ -135,57 +131,29 @@ export class CameraSystem {
     telemetry: FlightTelemetry,
     aircraft: AircraftModel,
     inputs: ControlInputs,
-    inMenuShowcase: boolean,
-    shakeScale = 0.65,
-    getTerrainHeight?: (x: number, z: number) => number
+    inMenuShowcase: boolean
   ): void {
     const dt = Math.min(rawDt, 0.05);
     this.rightVec.crossVectors(telemetry.forward, telemetry.up).normalize();
-    const spec = AIRCRAFT_SPECS[aircraft.getVariant()];
-    const sizeScale = spec.id === 'airliner' ? 1.85 : spec.isFighter ? 1.08 : 0.96;
-    const landScale = this.getLandscapeScale() * sizeScale;
+    const landScale = this.getLandscapeScale();
     const zoomMult = ZOOM_TIERS[this.zoomTierIndex].mult;
 
-    const showFirstPersonCockpit = !inMenuShowcase && !this.hangarShowcaseActive && this.mode === 'cockpit';
-    aircraft.setCockpitViewActive(showFirstPersonCockpit);
-
-    // Interactive 360° Hangar Showcase Camera (rotatable & zoomable!)
-    if (this.hangarShowcaseActive) {
-      if (Math.abs(inputs.lookDeltaX) > 0.0001 || Math.abs(inputs.lookDeltaY) > 0.0001) {
-        this.orbitYaw -= inputs.lookDeltaX * 2.5;
-        this.orbitPitch = clamp(this.orbitPitch + inputs.lookDeltaY * 1.9, 0.04, 0.95);
-      } else {
-        this.orbitYaw += dt * 0.28;
-      }
-      const dist = this.orbitDistance * sizeScale * 0.88;
-      const cosP = Math.cos(this.orbitPitch);
-      this.desiredPos.set(
-        telemetry.position.x + Math.sin(this.orbitYaw) * cosP * dist,
-        telemetry.position.y + Math.sin(this.orbitPitch) * dist,
-        telemetry.position.z + Math.cos(this.orbitYaw) * cosP * dist
-      );
-      this.camera.position.lerp(this.desiredPos, Math.min(1, dt * 8));
-      this.camera.up.set(0, 1, 0);
-      this.camera.lookAt(telemetry.position);
-      return;
-    }
-
     if (inMenuShowcase) {
-      this.menuShowcaseAngle += dt * 0.11;
-      const swayX = (Math.sin(this.menuShowcaseAngle) * 5.2 - 4.4) * landScale;
-      const swayY = (3.6 + Math.cos(this.menuShowcaseAngle * 0.8) * 0.9) * landScale;
-      const back = 14.2 * landScale;
+      this.menuShowcaseAngle += dt * 0.09;
+      const gentleSwayX = (Math.sin(this.menuShowcaseAngle) * 4.0 - 4.2) * landScale;
+      const gentleSwayY = (5.4 + Math.cos(this.menuShowcaseAngle * 0.8) * 1.1) * landScale;
+      const back = 19.5 * landScale;
 
       this.desiredPos
         .copy(telemetry.position)
         .addScaledVector(telemetry.forward, -back)
-        .addScaledVector(this.rightVec, swayX)
-        .add(new THREE.Vector3(0, swayY, 0));
+        .addScaledVector(this.rightVec, gentleSwayX)
+        .add(new THREE.Vector3(0, gentleSwayY, 0));
 
       this.desiredTarget
         .copy(telemetry.position)
         .addScaledVector(telemetry.forward, 26)
-        .add(new THREE.Vector3(1.5, 2.2, 0));
+        .add(new THREE.Vector3(1.8, 2.8, 0));
 
       this.camera.position.lerp(this.desiredPos, Math.min(1, dt * 4.5));
       this.smoothedTarget.lerp(this.desiredTarget, Math.min(1, dt * 4.5));
@@ -194,112 +162,26 @@ export class CameraSystem {
       return;
     }
 
-    // Velocity & Afterburner Dynamic Field-of-View for Genuine Sensation of Supersonic Speed!
-    const baseFov =
-      this.mode === 'cockpit'
-        ? this.isLandscape()
-          ? 64
-          : 68
-        : this.mode === 'flyby' || this.mode === 'tower'
-          ? 42
-          : this.isLandscape()
-            ? 50
-            : 56;
-    const speedFovBoost =
-      this.mode === 'chase' || this.mode === 'cockpit' || this.mode === 'wing'
-        ? clamp((telemetry.airspeedKts - 160) / 850, 0, 1) * 12.5 +
-          telemetry.afterburnerAmount * 4.2
-        : 0;
-    const targetFov = baseFov + speedFovBoost;
-    if (Math.abs(targetFov - this.currentFov) > 0.04) {
-      this.currentFov += (targetFov - this.currentFov) * Math.min(1, dt * 5.0);
-      this.camera.fov = this.currentFov;
-      this.camera.updateProjectionMatrix();
-    }
-
-    // Subtle physical buffet shake (afterburner rumble, high-G buffet, stall, touchdown)
-    this.shakeClock += dt * (18 + telemetry.afterburnerAmount * 22);
-    const rawShakeMag =
-      (telemetry.afterburnerAmount * 0.045 +
-        clamp((Math.abs(telemetry.gForce) - 4.0) / 5.0, 0, 1) * 0.065 +
-        (telemetry.stalling ? 0.08 : 0) +
-        telemetry.haptics.touchdownIntensity * 0.14 +
-        telemetry.cloudDensity * 0.025) *
-      shakeScale;
-    const shakeX = noise2D(this.shakeClock, 3.1) * rawShakeMag;
-    const shakeY = noise2D(this.shakeClock, 8.7) * rawShakeMag;
-
     if (this.mode === 'cockpit') {
-      this.cockpitYaw = clamp(this.cockpitYaw - inputs.lookDeltaX * 1.8, -1.4, 1.4);
+      this.cockpitYaw = clamp(this.cockpitYaw - inputs.lookDeltaX * 1.8, -1.35, 1.35);
       this.cockpitPitch = clamp(this.cockpitPitch - inputs.lookDeltaY * 1.4, -0.75, 0.85);
       if (Math.abs(inputs.lookDeltaX) < 0.0001 && Math.abs(inputs.lookDeltaY) < 0.0001) {
-        this.cockpitYaw *= Math.max(0, 1 - dt * 1.1);
+        this.cockpitYaw *= Math.max(0, 1 - dt * 0.8);
       }
 
       aircraft.cockpitAnchor.getWorldPosition(this.desiredPos);
-      // G-load pilot head compression/sink
-      this.desiredPos.addScaledVector(
-        telemetry.up,
-        clamp((1 - telemetry.gForce) * 0.022, -0.09, 0.07) + shakeY * 0.4
-      );
-      this.desiredPos.addScaledVector(this.rightVec, shakeX * 0.4);
+      this.desiredPos.addScaledVector(telemetry.up, clamp((1 - telemetry.gForce) * 0.04, -0.08, 0.08));
 
       const lookDir = telemetry.forward.clone();
       lookDir.applyAxisAngle(telemetry.up, this.cockpitYaw);
       lookDir.applyAxisAngle(this.rightVec, this.cockpitPitch);
 
-      this.desiredTarget.copy(this.desiredPos).addScaledVector(lookDir, 60);
+      this.desiredTarget.copy(this.desiredPos).addScaledVector(lookDir, 50);
+
       this.camera.position.copy(this.desiredPos);
-      this.smoothedUp.lerp(telemetry.up, Math.min(1, dt * 14));
+      this.smoothedUp.lerp(telemetry.up, Math.min(1, dt * 10));
       this.camera.up.copy(this.smoothedUp).normalize();
       this.camera.lookAt(this.desiredTarget);
-      return;
-    }
-
-    if (this.mode === 'wing') {
-      aircraft.wingCamAnchor.getWorldPosition(this.desiredPos);
-      this.desiredPos.addScaledVector(telemetry.up, shakeY * 0.35);
-      this.desiredTarget
-        .copy(telemetry.position)
-        .addScaledVector(telemetry.forward, 14);
-      this.camera.position.copy(this.desiredPos);
-      this.camera.up.copy(telemetry.up);
-      this.camera.lookAt(this.desiredTarget);
-      return;
-    }
-
-    if (this.mode === 'flyby') {
-      this.flybyTimer -= dt;
-      const distToCam = this.flybyAnchor.distanceTo(telemetry.position);
-      if (this.flybyTimer <= 0 || distToCam > 1400) {
-        this.flybyTimer = 5.5;
-        const leadTime = 2.1;
-        this.flybyAnchor
-          .copy(telemetry.position)
-          .addScaledVector(telemetry.velocity, leadTime)
-          .addScaledVector(this.rightVec, (Math.random() > 0.5 ? 1 : -1) * 28)
-          .add(new THREE.Vector3(0, 8, 0));
-        if (getTerrainHeight) {
-          const gy = getTerrainHeight(this.flybyAnchor.x, this.flybyAnchor.z);
-          this.flybyAnchor.y = Math.max(this.flybyAnchor.y, gy + 12);
-        }
-      }
-      this.camera.position.copy(this.flybyAnchor);
-      this.camera.up.set(0, 1, 0);
-      this.camera.lookAt(telemetry.position);
-      return;
-    }
-
-    if (this.mode === 'tower') {
-      const ab =
-        ISLAND_AIRBASES.find((a) => a.id === telemetry.nearestAirbaseId) || ISLAND_AIRBASES[0];
-      this.camera.position.set(
-        ab.runwayCenter.x + ab.runwayWidth * 2.15,
-        ab.elevation + 34,
-        ab.runwayCenter.z - 35
-      );
-      this.camera.up.set(0, 1, 0);
-      this.camera.lookAt(telemetry.position);
       return;
     }
 
@@ -309,18 +191,16 @@ export class CameraSystem {
 
       const dist = this.orbitDistance * landScale * zoomMult;
       const cosP = Math.cos(this.orbitPitch);
-      this.desiredPos.set(
-        telemetry.position.x + Math.sin(this.orbitYaw) * cosP * dist,
-        telemetry.position.y + Math.sin(this.orbitPitch) * dist,
-        telemetry.position.z + Math.cos(this.orbitYaw) * cosP * dist
+      const offset = new THREE.Vector3(
+        Math.sin(this.orbitYaw) * cosP * dist,
+        Math.sin(this.orbitPitch) * dist,
+        Math.cos(this.orbitYaw) * cosP * dist
       );
-      if (getTerrainHeight) {
-        const minGround = getTerrainHeight(this.desiredPos.x, this.desiredPos.z) + 2.5;
-        if (this.desiredPos.y < minGround) this.desiredPos.y = minGround;
-      }
+
+      this.desiredPos.copy(telemetry.position).add(offset);
       this.desiredTarget.copy(telemetry.position).add(new THREE.Vector3(0, 0.6, 0));
 
-      const blend = this.initialized ? Math.min(1, dt * 10) : 1.0;
+      const blend = this.initialized ? Math.min(1, dt * 9.5) : 1.0;
       this.smoothedPos.lerp(this.desiredPos, blend);
       this.smoothedTarget.lerp(this.desiredTarget, blend);
       this.camera.position.copy(this.smoothedPos);
@@ -332,7 +212,7 @@ export class CameraSystem {
 
     if (this.mode === 'cinematic') {
       this.directorTimer += dt;
-      if (this.directorTimer > 9.5) {
+      if (this.directorTimer > 11.0) {
         this.directorTimer = 0;
         this.directorShotIndex = (this.directorShotIndex + 1) % 3;
       }
@@ -342,30 +222,39 @@ export class CameraSystem {
         this.desiredPos
           .copy(telemetry.position)
           .addScaledVector(telemetry.forward, -24 * cs)
-          .addScaledVector(this.rightVec, -7.2 * cs)
+          .addScaledVector(this.rightVec, -6.5 * cs)
           .add(new THREE.Vector3(0, 6.8 * cs, 0));
-        this.desiredTarget.copy(telemetry.position).addScaledVector(telemetry.forward, 32);
+        this.desiredTarget
+          .copy(telemetry.position)
+          .addScaledVector(telemetry.forward, 30)
+          .add(new THREE.Vector3(0, 2.2, 0));
       } else if (this.directorShotIndex === 1) {
         this.desiredPos
           .copy(telemetry.position)
-          .addScaledVector(telemetry.forward, -9.5 * cs)
-          .addScaledVector(this.rightVec, 12.5 * cs)
+          .addScaledVector(telemetry.forward, -10.5 * cs)
+          .addScaledVector(this.rightVec, 11.5 * cs)
           .add(new THREE.Vector3(0, 3.2 * cs, 0));
-        this.desiredTarget.copy(telemetry.position).addScaledVector(telemetry.forward, 18);
+        this.desiredTarget
+          .copy(telemetry.position)
+          .addScaledVector(telemetry.forward, 18)
+          .add(new THREE.Vector3(0, 1.0, 0));
       } else {
         this.desiredPos
           .copy(telemetry.position)
           .addScaledVector(telemetry.forward, -19.5 * cs)
-          .addScaledVector(this.rightVec, 4.5 * cs)
-          .add(new THREE.Vector3(0, 2.2 * cs, 0));
-        this.desiredTarget.copy(telemetry.position).addScaledVector(telemetry.forward, 26);
+          .addScaledVector(this.rightVec, 4.2 * cs)
+          .add(new THREE.Vector3(0, 2.0 * cs, 0));
+        this.desiredTarget
+          .copy(telemetry.position)
+          .addScaledVector(telemetry.forward, 26)
+          .add(new THREE.Vector3(0, 4.5, 0));
       }
 
-      const blend = this.initialized ? Math.min(1, dt * 3.4) : 1.0;
+      const blend = this.initialized ? Math.min(1, dt * 3.0) : 1.0;
       this.smoothedPos.lerp(this.desiredPos, blend);
       this.smoothedTarget.lerp(this.desiredTarget, blend);
-      this.desiredUp.set(0, 1, 0).lerp(telemetry.up, 0.22).normalize();
-      this.smoothedUp.lerp(this.desiredUp, blend).normalize();
+      this.desiredUp.set(0, 1, 0).lerp(telemetry.up, 0.14).normalize();
+      this.smoothedUp.lerp(this.desiredUp, Math.min(1, dt * 3.0)).normalize();
 
       this.camera.position.copy(this.smoothedPos);
       this.camera.up.copy(this.smoothedUp);
@@ -374,42 +263,30 @@ export class CameraSystem {
       return;
     }
 
-    // DEFAULT CHASE CAMERA: Acceleration lag + G-load vertical inertia + Banking coupling!
+    // DEFAULT: Landscape-tuned Close-Up Critically-Damped Third-Person Chase Camera
     const bankRad = THREE.MathUtils.degToRad(telemetry.rollDeg);
-    const accelStretch =
-      clamp((telemetry.airspeedKts - 110) / 700, 0, 1) * 1.9 +
-      telemetry.afterburnerAmount * 1.3;
-    const followBack = (12.6 + accelStretch) * landScale * zoomMult;
-    const followUp =
-      (2.9 + clamp((telemetry.gForce - 1) * -0.28, -0.8, 0.9)) * landScale * zoomMult;
-    const turnLeadX = Math.sin(bankRad) * 2.6 * landScale;
+    const speedZoom = clamp((telemetry.airspeedKts - 60) / 120, 0, 1) * 2.1;
+    const followBack = (17.2 + speedZoom) * landScale * zoomMult;
+    const followUp = 4.3 * landScale * zoomMult;
+    const turnLeadX = -Math.sin(bankRad) * 2.4 * landScale;
 
     this.desiredPos
       .copy(telemetry.position)
       .addScaledVector(telemetry.forward, -followBack)
-      .addScaledVector(this.rightVec, turnLeadX * 0.4 + shakeX)
-      .add(new THREE.Vector3(0, followUp * 0.58 + shakeY, 0))
-      .addScaledVector(telemetry.up, followUp * 0.42);
-
-    // Terrain collision avoidance so chase camera never dips underground
-    if (getTerrainHeight) {
-      const groundFloor = Math.max(0.5, getTerrainHeight(this.desiredPos.x, this.desiredPos.z)) + 2.2;
-      if (this.desiredPos.y < groundFloor) {
-        this.desiredPos.y = groundFloor;
-      }
-    }
+      .addScaledVector(this.rightVec, turnLeadX * 0.42)
+      .add(new THREE.Vector3(0, followUp * 0.65, 0))
+      .addScaledVector(telemetry.up, followUp * 0.35);
 
     this.desiredTarget
       .copy(telemetry.position)
-      .addScaledVector(telemetry.forward, 19)
+      .addScaledVector(telemetry.forward, 24)
       .addScaledVector(this.rightVec, turnLeadX)
-      .addScaledVector(telemetry.up, 0.9 + clamp((telemetry.gForce - 1) * 0.35, -0.6, 1.6));
+      .add(new THREE.Vector3(0, 1.35, 0));
 
-    // Couple camera horizon partially to aircraft bank (like Ace Combat / Metalstorm!)
-    this.desiredUp.set(0, 1, 0).lerp(telemetry.up, spec.isFighter ? 0.36 : 0.2).normalize();
+    this.desiredUp.set(0, 1, 0).lerp(telemetry.up, 0.22).normalize();
 
-    const posBlend = this.initialized ? 1 - Math.exp(-8.8 * dt) : 1.0;
-    const tgtBlend = this.initialized ? 1 - Math.exp(-12.5 * dt) : 1.0;
+    const posBlend = this.initialized ? 1 - Math.exp(-7.4 * dt) : 1.0;
+    const tgtBlend = this.initialized ? 1 - Math.exp(-10.2 * dt) : 1.0;
 
     this.smoothedPos.lerp(this.desiredPos, posBlend);
     this.smoothedTarget.lerp(this.desiredTarget, tgtBlend);
